@@ -1,4 +1,4 @@
-# $Id: Makefile.kmk 114129 2026-05-14 12:03:04Z knut.osmundsen@oracle.com $
+# $Id: Makefile.kmk 115395 2026-11-19 10:57:49Z aleksey.ilyushin@oracle.com $
 ## @file
 # Sub-Makefile for the IPRT testcases.
 #
@@ -184,6 +184,7 @@ ifdef VBOX_WITH_TESTCASES # The whole file
   	tstVector \
   	tstRTVfs \
   	tstRTZip \
+  	tstRTZlib \
   	tstRTJson \
   	tstRTShMem \
   	tstRTXml
@@ -1043,6 +1044,10 @@ ifdef VBOX_WITH_TESTCASES # The whole file
 
  tstRTZip_TEMPLATE = VBoxR3TstExe
  tstRTZip_SOURCES = tstRTZip.cpp
+
+ tstRTZlib_TEMPLATE = VBoxR3TstExe
+ tstRTZlib_SOURCES = tstRTZlib.cpp
+ tstRTZlib_SDKS = VBoxZlib
 
  tstRTJson_TEMPLATE = VBoxR3TstExe
  tstRTJson_SOURCES = tstRTJson.cpp
