@@ -99,6 +99,13 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>Audio: Fixed silent or stalled playback in Linux guests using the
+          Intel HD Audio controller when the guest placed the DMA position
+          buffer above 4 GB, typically with more than 4 GB of RAM
+          (github:gh-896)</para>
+      </listitem>
+
+      <listitem>
         <para>VBoxManage: Added natnetwork log and dhcpserver log commands
           to display NAT network and DHCP server log files</para>
       </listitem>
