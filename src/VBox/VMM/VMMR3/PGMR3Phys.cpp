@@ -5617,6 +5617,20 @@ VMMR3DECL(int) PGMR3PhysChangeMemBalloon(PVM pVM, bool fInflate, unsigned cPages
 #if defined(RT_OS_WINDOWS) || defined(RT_OS_SOLARIS) || defined(RT_OS_LINUX) || defined(RT_OS_FREEBSD)
     int rc;
 
+    /*
+     * Ballooning needs GMM to take the pages, which isn't there when the guest
+     * memory is plain host memory (NEM, driverless).  Refuse it here: the guest
+     * then keeps its memory.  Going on made the request succeed for the guest
+     * while every page failed to be freed, and a later deflate left PGM unable
+     * to allocate memory, ending in a guru meditation.
+     */
+    if (PGM_IS_IN_NEM_MODE(pVM))
+    {
+        LogRelMax(8, ("PGM: Memory ballooning isn't supported in NEM mode, refusing to %s the balloon\n",
+                      fInflate ? "inflate" : "deflate"));
+        return VERR_NOT_SUPPORTED;
+    }
+
     /* Older additions (ancient non-functioning balloon code) pass wrong physical addresses. */
     AssertReturn(!(paPhysPage[0] & 0xfff), VERR_INVALID_PARAMETER);
 
