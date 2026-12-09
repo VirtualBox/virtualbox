@@ -1,5 +1,5 @@
 /*
- * Copyright 2021-2025 The OpenSSL Project Authors. All Rights Reserved.
+ * Copyright 2021-2026 The OpenSSL Project Authors. All Rights Reserved.
  *
  * Licensed under the Apache License 2.0 (the >License>).  You may not use
  * this file except in compliance with the License.  You can obtain a copy
@@ -72,6 +72,47 @@ static int test_rand(void)
     }
     return 1;
 }
+
+#ifndef OPENSSL_NO_FIPS_JITTER
+static int test_jitter_fips_indicator(void)
+{
+    EVP_RAND *rand = NULL;
+    EVP_RAND_CTX *ctx = NULL;
+    const OSSL_PROVIDER *prov;
+    const OSSL_PARAM *gettables;
+    OSSL_PARAM params[2] = { OSSL_PARAM_END, OSSL_PARAM_END };
+    int indicator = 0;
+    int ret = 0;
+
+    if (!TEST_ptr(rand = EVP_RAND_fetch(NULL, "JITTER", NULL)))
+        goto err;
+
+    prov = EVP_RAND_get0_provider(rand);
+    if (prov == NULL || strcmp(OSSL_PROVIDER_get0_name(prov), "fips") != 0) {
+        ret = 1;
+        goto err;
+    }
+
+    if (!TEST_ptr(ctx = EVP_RAND_CTX_new(rand, NULL))
+        || !TEST_ptr(gettables = EVP_RAND_CTX_gettable_params(ctx))
+        || !TEST_ptr(OSSL_PARAM_locate_const(gettables,
+            OSSL_RAND_PARAM_FIPS_APPROVED_INDICATOR)))
+        goto err;
+
+    params[0] = OSSL_PARAM_construct_int(OSSL_RAND_PARAM_FIPS_APPROVED_INDICATOR,
+        &indicator);
+    if (!TEST_true(EVP_RAND_CTX_get_params(ctx, params))
+        || !TEST_true(OSSL_PARAM_modified(params))
+        || !TEST_int_eq(indicator, 1))
+        goto err;
+
+    ret = 1;
+err:
+    EVP_RAND_CTX_free(ctx);
+    EVP_RAND_free(rand);
+    return ret;
+}
+#endif
 
 static int test_rand_uniform(void)
 {
@@ -158,16 +199,26 @@ static int fips_health_tests(void)
     if (!TEST_true(fips_health_test_one(buf, i, i)))
         return 0;
 
-    /* Verify RCT can fail */
-    for (i = 0; i < 20; i++)
-        buf[i] = 0xff & (i > 10 ? 200 : i);
-    if (!TEST_false(fips_health_test_one(buf, i, i)))
+    /* Verify RCT accepts seven equal bytes and rejects eight */
+    memset(buf, 200, 8);
+    if (!TEST_true(fips_health_test_one(buf, 7, 7))
+        || !TEST_false(fips_health_test_one(buf, 8, 8)))
         return 0;
 
-    /* Verify APT can fail */
-    for (i = 0; i < sizeof(buf); i++)
-        buf[i] = 0xff & (i >= 512 && i % 8 == 0 ? 0x80 : i);
-    if (!TEST_false(fips_health_test_one(buf, i, i)))
+    /*
+     * Verify APT accepts 34 anchor occurrences in a 512-byte window,
+     * including the first byte.  Space them apart to avoid an RCT failure.
+     */
+    for (i = 0; i < 512; i++)
+        buf[i] = 1 + i % 255;
+    for (i = 0; i < 34; i++)
+        buf[15 * i] = 0;
+    if (!TEST_true(fips_health_test_one(buf, 512, 512)))
+        return 0;
+
+    /* A 35th anchor occurrence at the end of the window must fail */
+    buf[511] = 0;
+    if (!TEST_false(fips_health_test_one(buf, 512, 512)))
         return 0;
     return 1;
 }
@@ -290,6 +341,9 @@ int setup_tests(void)
         return 0;
 
     ADD_TEST(test_rand);
+#ifndef OPENSSL_NO_FIPS_JITTER
+    ADD_TEST(test_jitter_fips_indicator);
+#endif
     ADD_TEST(test_rand_uniform);
 
     if (OSSL_PROVIDER_available(NULL, "fips")

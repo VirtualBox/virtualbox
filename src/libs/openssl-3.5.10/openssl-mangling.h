@@ -1,4 +1,4 @@
-/* $Id: openssl-mangling.h 115401 2026-12-09 16:45:31Z aleksey.ilyushin@oracle.com $ */
+/* $Id: openssl-mangling.h 115402 2026-12-09 19:25:11Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * Autogenerate symbol mangling header for openssl.
  */
@@ -7232,6 +7232,15 @@
 #else
 # ifndef _bn_set_static_words
 #  define _bn_set_static_words OPENSSL_MANGLER_ASM(bn_set_static_words)
+# endif
+#endif
+#ifndef OPENSSL_MANGLE_ASM
+# ifndef bn_set_top_fixed
+#  define bn_set_top_fixed OPENSSL_MANGLER(bn_set_top_fixed)
+# endif
+#else
+# ifndef _bn_set_top_fixed
+#  define _bn_set_top_fixed OPENSSL_MANGLER_ASM(bn_set_top_fixed)
 # endif
 #endif
 #ifndef OPENSSL_MANGLE_ASM
@@ -45836,12 +45845,30 @@
 # endif
 #endif
 #ifndef OPENSSL_MANGLE_ASM
+# ifndef ossl_digest_default_get_ctx_params
+#  define ossl_digest_default_get_ctx_params OPENSSL_MANGLER(ossl_digest_default_get_ctx_params)
+# endif
+#else
+# ifndef _ossl_digest_default_get_ctx_params
+#  define _ossl_digest_default_get_ctx_params OPENSSL_MANGLER_ASM(ossl_digest_default_get_ctx_params)
+# endif
+#endif
+#ifndef OPENSSL_MANGLE_ASM
 # ifndef ossl_digest_default_get_params
 #  define ossl_digest_default_get_params OPENSSL_MANGLER(ossl_digest_default_get_params)
 # endif
 #else
 # ifndef _ossl_digest_default_get_params
 #  define _ossl_digest_default_get_params OPENSSL_MANGLER_ASM(ossl_digest_default_get_params)
+# endif
+#endif
+#ifndef OPENSSL_MANGLE_ASM
+# ifndef ossl_digest_default_gettable_ctx_params
+#  define ossl_digest_default_gettable_ctx_params OPENSSL_MANGLER(ossl_digest_default_gettable_ctx_params)
+# endif
+#else
+# ifndef _ossl_digest_default_gettable_ctx_params
+#  define _ossl_digest_default_gettable_ctx_params OPENSSL_MANGLER_ASM(ossl_digest_default_gettable_ctx_params)
 # endif
 #endif
 #ifndef OPENSSL_MANGLE_ASM
@@ -45878,6 +45905,15 @@
 #else
 # ifndef _ossl_digest_rsa_sign_get_md_nid
 #  define _ossl_digest_rsa_sign_get_md_nid OPENSSL_MANGLER_ASM(ossl_digest_rsa_sign_get_md_nid)
+# endif
+#endif
+#ifndef OPENSSL_MANGLE_ASM
+# ifndef ossl_dist_point_name_full
+#  define ossl_dist_point_name_full OPENSSL_MANGLER(ossl_dist_point_name_full)
+# endif
+#else
+# ifndef _ossl_dist_point_name_full
+#  define _ossl_dist_point_name_full OPENSSL_MANGLER_ASM(ossl_dist_point_name_full)
 # endif
 #endif
 #ifndef OPENSSL_MANGLE_ASM
