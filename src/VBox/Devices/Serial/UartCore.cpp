@@ -1,4 +1,4 @@
-/* $Id: UartCore.cpp 112403 2026-01-11 19:29:08Z knut.osmundsen@oracle.com $ */
+/* $Id: UartCore.cpp 115420 2026-12-14 15:37:13Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * UartCore - UART  (16550A up to 16950) emulation.
  *
@@ -1795,12 +1795,25 @@ DECLHIDDEN(int) uartR3LoadExec(PPDMDEVINS pDevIns, PUARTCORE pThis, PSSMHANDLE p
         pHlp->pfnSSMGetU8(pSSM,   &pThis->uRegScr);
         pHlp->pfnSSMGetBool(pSSM, &pThis->fIrqCtiPending);
         pHlp->pfnSSMGetBool(pSSM, &pThis->fThreEmptyPending);
-        pHlp->pfnSSMGetU8(pSSM,   &pThis->FifoXmit.cbMax);
-        pHlp->pfnSSMGetU8(pSSM,   &pThis->FifoXmit.cbItl);
-        pHlp->pfnSSMGetU8(pSSM,   &pThis->FifoRecv.cbMax);
-        pHlp->pfnSSMGetU8(pSSM,   &pThis->FifoRecv.cbItl);
+        rc = pHlp->pfnSSMGetU8(pSSM,   &pThis->FifoXmit.cbMax);
+        AssertRCReturn(rc, rc);
+        rc = pHlp->pfnSSMGetU8(pSSM,   &pThis->FifoXmit.cbItl);
+        AssertRCReturn(rc, rc);
+        rc = pHlp->pfnSSMGetU8(pSSM,   &pThis->FifoRecv.cbMax);
+        AssertRCReturn(rc, rc);
+        rc = pHlp->pfnSSMGetU8(pSSM,   &pThis->FifoRecv.cbItl);
+        AssertRCReturn(rc, rc);
+
+        if (   pThis->FifoXmit.cbMax > UART_FIFO_LENGTH_MAX
+            || pThis->FifoXmit.cbItl > pThis->FifoXmit.cbMax
+            || pThis->FifoRecv.cbMax > UART_FIFO_LENGTH_MAX
+            || pThis->FifoRecv.cbItl > pThis->FifoRecv.cbMax)
+            return pHlp->pfnSSMSetCfgError(pSSM, RT_SRC_POS, N_("UART: Invalid RX/TX FIFO parameters in saved state"));
 
         rc = PDMDevHlpTimerLoad(pDevIns, pThis->hTimerRcvFifoTimeout, pSSM);
+        if (RT_FAILURE(rc))
+            return rc;
+
         if (uVersion > UART_SAVED_STATE_VERSION_PRE_UNCONNECTED_TX_TIMER)
             rc = PDMDevHlpTimerLoad(pDevIns, pThis->hTimerTxUnconnected, pSSM);
     }
@@ -1859,8 +1872,14 @@ DECLHIDDEN(int) uartR3LoadExec(PPDMDEVINS pDevIns, PUARTCORE pThis, PSSMHANDLE p
             rc = pHlp->pfnTimerSkipLoad(pSSM, &fWasActiveIgn);  /* was: transmit_timerR3 */
             AssertRCReturn(rc, rc);
 
-            pHlp->pfnSSMGetU8(pSSM, &pThis->FifoRecv.cbItl);
             rc = pHlp->pfnSSMGetU8(pSSM, &pThis->FifoRecv.cbItl);
+            AssertRCReturn(rc, rc);
+            rc = pHlp->pfnSSMGetU8(pSSM, &pThis->FifoXmit.cbItl);
+            AssertRCReturn(rc, rc);
+
+            if (   pThis->FifoRecv.cbItl > pThis->FifoRecv.cbMax
+                || pThis->FifoXmit.cbItl > pThis->FifoXmit.cbMax)
+                return pHlp->pfnSSMSetCfgError(pSSM, RT_SRC_POS, N_("UART: Invalid RX/TX FIFO parameters in saved state"));
         }
     }
 
