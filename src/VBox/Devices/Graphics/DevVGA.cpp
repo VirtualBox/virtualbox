@@ -1,4 +1,4 @@
-/* $Id: DevVGA.cpp 114933 2026-08-10 12:39:58Z vitali.pelenjow@oracle.com $ */
+/* $Id: DevVGA.cpp 115425 2026-12-14 16:38:22Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * DevVGA - VBox VGA/VESA device.
  */
@@ -2208,7 +2208,7 @@ static int vgaR3ResizeGraphic(PVGASTATE pThis, PVGASTATER3 pThisCC, int cx, int 
 #endif
     {
         /* Skip the resize if the values are not valid. */
-        if (pThis->start_addr * 4 + pThis->line_offset * cy < pThis->vram_size)
+        if ((uint64_t)pThis->start_addr * 4 + (uint64_t)pThis->line_offset * cy <= pThis->vram_size)
             /* Take into account the programmed start address (in DWORDs) of the visible screen. */
             rc = pDrv->pfnResize(pDrv, cBits, pThisCC->pbVRam + pThis->start_addr * 4, pThis->line_offset, cx, cy);
         else
@@ -2517,6 +2517,18 @@ static int vgaR3DrawGraphic(PVGASTATE pThis, PVGASTATER3 pThisCC, bool full_upda
             break;
         }
     }
+    if (pThis->vbe_regs[VBE_DISPI_INDEX_ENABLE] & VBE_DISPI_ENABLED)
+    {
+        /* Offsets and pitch can change without a resize.  Check the complete
+         * visible extent before handing VRAM to the display or drawing it. */
+        uint64_t const offStart = (uint64_t)pThis->start_addr * 4;
+        uint64_t const cbScanline = ((uint64_t)width * bits + 7) / 8;
+        if (   width <= 0 || height <= 0
+            || cbScanline > pThis->line_offset
+            || offStart + (uint64_t)pThis->line_offset * height > pThis->vram_size)
+            return VERR_TRY_AGAIN;
+    }
+
     if (    disp_width     != (int)pThis->last_width
         ||  height         != (int)pThis->last_height
         ||  pThisCC->get_bpp(pThis)  != (int)pThis->last_bpp
@@ -2588,6 +2600,12 @@ static int vgaR3DrawGraphic(PVGASTATE pThis, PVGASTATER3 pThisCC, bool full_upda
             addr = (addr & ~(1 << 16)) | ((y1 & 2) << 15);
         }
         addr &= pThis->vga_addr_mask;
+        /* Check the final VBE address after applying the CRTC address bits. */
+        if (pThis->vbe_regs[VBE_DISPI_INDEX_ENABLE] & VBE_DISPI_ENABLED)
+        {
+            if ((uint64_t)addr + bwidth > pThis->vram_size)
+                return VERR_TRY_AGAIN;
+        }
         page0 = addr & ~(uint32_t)GUEST_PAGE_OFFSET_MASK;
         page1 = (addr + bwidth - 1) & ~(uint32_t)GUEST_PAGE_OFFSET_MASK;
         /** @todo r=klaus this assumes that a line is fully covered by 3 pages,
