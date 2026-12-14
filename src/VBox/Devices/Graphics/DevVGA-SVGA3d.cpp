@@ -1,4 +1,4 @@
-/* $Id: DevVGA-SVGA3d.cpp 115136 2026-08-27 20:40:38Z vitali.pelenjow@oracle.com $ */
+/* $Id: DevVGA-SVGA3d.cpp 115412 2026-12-14 15:02:49Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * DevSVGA3d - VMWare SVGA device, 3D parts - Common core code.
  */
@@ -1222,7 +1222,10 @@ static int vmsvga3dScreenUpdate(PVGASTATE pThis, PVGASTATECC pThisCC, VMSVGASCRE
                  || pScreen->offVRAM != VMSVGA_VRAM_OFFSET_SCREEN_TARGET, VERR_INVALID_PARAMETER);
 
     uint32_t const cbScreenPixel = (pScreen->cBpp + 7) / 8;
-    ASSERT_GUEST_RETURN(cbScreenPixel == pSurface->cbBlock,
+    /* The software blit addresses individual pixels, not format blocks. */
+    ASSERT_GUEST_RETURN(   pSurface->cxBlock == 1
+                       && pSurface->cyBlock == 1
+                       && cbScreenPixel == pSurface->cbBlock,
                         VERR_INVALID_PARAMETER); /* Format conversion is not supported. */
 
     if (   srcRect.right <= srcRect.left
