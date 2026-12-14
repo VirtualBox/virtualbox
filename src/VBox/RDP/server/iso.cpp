@@ -1,4 +1,4 @@
-/* $Id: iso.cpp 112403 2026-01-11 19:29:08Z knut.osmundsen@oracle.com $ */
+/* $Id: iso.cpp 115421 2026-12-14 15:40:15Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * VBox Remote Desktop Protocol.
  */
@@ -499,8 +499,8 @@ int ISOTP::isoProcessCR (VRDPInputCtx *pInputCtx)
     /* Check if TLS transport will be used. */
     if (pData->RDPNegotiationSelectedProtocol() & PROTOCOL_SSL)
     {
-        /* Since input is single threaded it is ok to enable TLS after sending the CC reply.
-         * Notify the Transport instance of the client.
+        /* Start TLS after sending the CC reply. The transport will finish the
+         * handshake before delivering further RDP packets.
          */
         rc = pInputCtx->Transport()->TLSStart(pInputCtx->TransportId());
 
