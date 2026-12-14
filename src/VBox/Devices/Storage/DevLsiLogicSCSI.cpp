@@ -1,4 +1,4 @@
-/* $Id: DevLsiLogicSCSI.cpp 114916 2026-08-10 12:07:09Z alexander.eichner@oracle.com $ */
+/* $Id: DevLsiLogicSCSI.cpp 115437 2026-12-14 17:22:56Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * DevLsiLogicSCSI - LsiLogic LSI53c1030 SCSI controller.
  */
@@ -2799,12 +2799,11 @@ static int lsilogicR3ConfigurationSCSISPIPortPageGetFromNumber(PLSILOGICSCSI pTh
                                                                PMptConfigurationPageHeader *ppPageHeader,
                                                                uint8_t **ppbPageData, size_t *pcbPage)
 {
-    RT_NOREF(pThis);
     int rc = VINF_SUCCESS;
     AssertPtr(ppPageHeader); Assert(ppbPageData);
 
-
-    if (u8Port >= RT_ELEMENTS(pPages->u.SpiPages.aPortPages))
+    if (   pThis->enmCtrlType != LSILOGICCTRLTYPE_SCSI_SPI
+        || u8Port >= RT_ELEMENTS(pPages->u.SpiPages.aPortPages))
         return VERR_NOT_FOUND;
 
     switch (u8PageNumber)
@@ -2853,11 +2852,11 @@ static int lsilogicR3ConfigurationSCSISPIDevicePageGetFromNumber(PLSILOGICSCSI p
                                                                  PMptConfigurationPageHeader *ppPageHeader,
                                                                  uint8_t **ppbPageData, size_t *pcbPage)
 {
-    RT_NOREF(pThis);
     int rc = VINF_SUCCESS;
     AssertPtr(ppPageHeader); Assert(ppbPageData);
 
-    if (u8Bus >= RT_ELEMENTS(pPages->u.SpiPages.aBuses))
+    if (   pThis->enmCtrlType != LSILOGICCTRLTYPE_SCSI_SPI
+        || u8Bus >= RT_ELEMENTS(pPages->u.SpiPages.aBuses))
         return VERR_NOT_FOUND;
 
     if (u8TargetID >= RT_ELEMENTS(pPages->u.SpiPages.aBuses[u8Bus].aDevicePages))
