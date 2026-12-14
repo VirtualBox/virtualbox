@@ -1,4 +1,4 @@
-/* $Id: ApplianceImplImport.cpp 115229 2026-09-11 18:56:34Z aleksey.ilyushin@oracle.com $ */
+/* $Id: ApplianceImplImport.cpp 115414 2026-12-14 15:12:02Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * IAppliance and IVirtualSystem COM class implementations.
  */
@@ -1032,24 +1032,25 @@ RTVFSIOSTREAM Appliance::i_importOpenSourceFile(ImportStack &stack, Utf8Str cons
  * @param   hVfsIosSrc      The source I/O stream.
  * @param   rstrSrcLogNm    The name of the source for logging and error
  *                          messages.
+ * @param   fOverwrite      Whether an existing destination may be replaced.
  * @returns COM status code.
  * @throws Nothing (as the caller has VFS handles to release).
  */
 HRESULT Appliance::i_importCreateAndWriteDestinationFile(Utf8Str const &rstrDstPath, RTVFSIOSTREAM hVfsIosSrc,
-                                                         Utf8Str const &rstrSrcLogNm)
+                                                         Utf8Str const &rstrSrcLogNm, bool fOverwrite)
 {
     int vrc;
 
     /*
      * Create the output file, including necessary paths.
-     * Any existing file will be overwritten.
+     * Existing files are replaced only if explicitly permitted by the caller.
      */
     HRESULT hrc = VirtualBox::i_ensureFilePathExists(rstrDstPath, true /*fCreate*/);
     if (SUCCEEDED(hrc))
     {
         RTVFSIOSTREAM hVfsIosDst;
         vrc = RTVfsIoStrmOpenNormal(rstrDstPath.c_str(),
-                                    RTFILE_O_CREATE_REPLACE | RTFILE_O_WRITE | RTFILE_O_DENY_ALL,
+                                    (fOverwrite ? RTFILE_O_CREATE_REPLACE : RTFILE_O_CREATE) | RTFILE_O_WRITE | RTFILE_O_DENY_ALL,
                                     &hVfsIosDst);
         if (RT_SUCCESS(vrc))
         {
@@ -1082,10 +1083,11 @@ HRESULT Appliance::i_importCreateAndWriteDestinationFile(Utf8Str const &rstrDstP
  * @param   pszManifestEntry    The manifest entry of the source file.  This is
  *                              used when constructing our manifest using a pass
  *                              thru.
+ * @param   fOverwrite          Whether an existing destination may be replaced.
  * @throws HRESULT error status, error info set.
  */
 void Appliance::i_importCopyFile(ImportStack &stack, Utf8Str const &rstrSrcPath, Utf8Str const &rstrDstPath,
-                                 const char *pszManifestEntry)
+                                 const char *pszManifestEntry, bool fOverwrite)
 {
     /*
      * Open the file (throws error) and add a read ahead thread so we can do
@@ -1104,7 +1106,7 @@ void Appliance::i_importCopyFile(ImportStack &stack, Utf8Str const &rstrSrcPath,
     /*
      * Write the destination file (nothrow).
      */
-    HRESULT hrc = i_importCreateAndWriteDestinationFile(rstrDstPath, hVfsIosReadAhead, rstrSrcPath);
+    HRESULT hrc = i_importCreateAndWriteDestinationFile(rstrDstPath, hVfsIosReadAhead, rstrSrcPath, fOverwrite);
     RTVfsIoStrmRelease(hVfsIosReadAhead);
 
     /*
@@ -4655,16 +4657,18 @@ void Appliance::i_importMachineGeneric(const ovf::VirtualSystem &vsysThis,
             strSrcFilePath.append(stack.strNvramPath);
         }
 
-        /* The basename of the destination filename needs to be the VM's name in
-         * order to match the VM's INvramStore::nonVolatileStorageFile attribute so
-         * that EFI can find it when booting the VM. */
+        /* Match Machine::i_getDefaultNVRAMFilename using the final settings
+         * basename.  The appliance's display name is not a safe filename. */
         Utf8Str strAbsDstPath;
-        Utf8Str strDstFilename = stack.strNameVBox;
+        Utf8Str strDstFilename = stack.strSettingsFilename;
+        strDstFilename.stripPath();
+        strDstFilename.stripSuffix();
         strDstFilename += ".nvram";
         int vrc = RTPathAbsExCxx(strAbsDstPath, stack.strMachineFolder, strDstFilename);
         AssertRCStmt(vrc, throw Global::vboxStatusCodeToCOM(vrc));
 
-        i_importCopyFile(stack, strSrcFilePath, strAbsDstPath, stack.strNvramPath.c_str());
+        /* Never replace a pre-existing NVRAM store. */
+        i_importCopyFile(stack, strSrcFilePath, strAbsDstPath, stack.strNvramPath.c_str(), false /*fOverwrite*/);
     }
 
     if (!stack.strAudioAdapter.isEmpty())
@@ -5610,16 +5614,18 @@ void Appliance::i_importVBoxMachine(ComObjPtr<VirtualSystemDescription> &vsdescT
             strSrcFilePath.append(RTPATH_SLASH_STR);
             strSrcFilePath.append(stack.strNvramPath);
         }
-        /* The basename of the destination filename needs to be the VM's name in
-         * order to match the VM's INvramStore::nonVolatileStorageFile attribute so
-         * that EFI can find it when booting the VM. */
+        /* Match Machine::i_getDefaultNVRAMFilename using the final settings
+         * basename.  The appliance's display name is not a safe filename. */
         Utf8Str strAbsDstPath;
-        Utf8Str strDstFilename = stack.strNameVBox;
+        Utf8Str strDstFilename = stack.strSettingsFilename;
+        strDstFilename.stripPath();
+        strDstFilename.stripSuffix();
         strDstFilename += ".nvram";
         int vrc = RTPathAbsExCxx(strAbsDstPath, stack.strMachineFolder, strDstFilename);
         AssertRCStmt(vrc, throw Global::vboxStatusCodeToCOM(vrc));
 
-        i_importCopyFile(stack, strSrcFilePath, strAbsDstPath, stack.strNvramPath.c_str());
+        /* Never replace a pre-existing NVRAM store. */
+        i_importCopyFile(stack, strSrcFilePath, strAbsDstPath, stack.strNvramPath.c_str(), false /*fOverwrite*/);
     }
 
     /* Floppy controller */
