@@ -1,4 +1,4 @@
-/* $Id: HMR3-x86.cpp 115114 2026-08-25 10:12:12Z alexander.eichner@oracle.com $ */
+/* $Id: HMR3-x86.cpp 115416 2026-12-14 15:20:05Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * HM - Intel/AMD VM Hardware Support Manager.
  */
@@ -2291,7 +2291,7 @@ static DECLCALLBACK(VBOXSTRICTRC) hmR3RemovePatches(PVM pVM, PVMCPU pVCpu, void 
     Log(("hmR3RemovePatches\n"));
     for (unsigned i = 0; i < pVM->hm.s.cPatches; i++)
     {
-        uint8_t         abInstr[15];
+        uint8_t         abInstr[SVM_CTRL_GUEST_INSTR_BYTES_MAX]; /* Max instruction size. Perhaps a shared Intel/AMD limit would be better here. */
         PHMTPRPATCH pPatch = &pVM->hm.s.aPatches[i];
         RTGCPTR         pInstrGC = (RTGCPTR)pPatch->Core.Key;
         int             rc;
@@ -2522,7 +2522,7 @@ static DECLCALLBACK(VBOXSTRICTRC) hmR3ReplaceTprInstr(PVM pVM, PVMCPU pVCpu, voi
                 &&  Dis.aParams[1].uValue == 4
                 &&  cbOpMmio + cbOp < sizeof(pVM->hm.s.aPatches[idx].aOpcode))
             {
-                uint8_t abInstr[15];
+                uint8_t abInstr[SVM_CTRL_GUEST_INSTR_BYTES_MAX]; /* Max instruction size. Perhaps a shared Intel/AMD limit would be better here. */
 
                 /* Replacing the two instructions above with an AMD-V specific lock-prefixed 32-bit MOV CR8 instruction so as to
                    access CR8 in 32-bit mode and not cause a #VMEXIT. */
@@ -3479,8 +3479,12 @@ static DECLCALLBACK(int) hmR3Load(PVM pVM, PSSMHANDLE pSSM, uint32_t uVersion, u
         SSMR3GetU32(pSSM, &pVM->hm.s.cbGuestPatchMem);
 
         /* Fetch all TPR patch records. */
-        rc = SSMR3GetU32(pSSM, &pVM->hm.s.cPatches);
+        uint32_t cPatches;
+        rc = SSMR3GetU32(pSSM, &cPatches);
         AssertRCReturn(rc, rc);
+        if (cPatches > RT_ELEMENTS(pVM->hm.s.aPatches))
+            return VERR_SSM_UNEXPECTED_DATA;
+        pVM->hm.s.cPatches = cPatches;
         for (uint32_t i = 0; i < pVM->hm.s.cPatches; i++)
         {
             PHMTPRPATCH pPatch = &pVM->hm.s.aPatches[i];
@@ -3488,7 +3492,12 @@ static DECLCALLBACK(int) hmR3Load(PVM pVM, PSSMHANDLE pSSM, uint32_t uVersion, u
             SSMR3GetMem(pSSM, pPatch->aOpcode, sizeof(pPatch->aOpcode));
             SSMR3GetU32(pSSM, &pPatch->cbOp);
             SSMR3GetMem(pSSM, pPatch->aNewOpcode, sizeof(pPatch->aNewOpcode));
-            SSMR3GetU32(pSSM, &pPatch->cbNewOp);
+            rc = SSMR3GetU32(pSSM, &pPatch->cbNewOp);
+            AssertRCReturn(rc, rc);
+            /* hmR3RemovePatches uses a 15-byte (SVM_CTRL_GUEST_INSTR_BYTES_MAX) instruction buffer. */
+            if (   pPatch->cbOp > sizeof(pPatch->aOpcode)
+                || pPatch->cbNewOp > SVM_CTRL_GUEST_INSTR_BYTES_MAX)
+                return VERR_SSM_UNEXPECTED_DATA;
             SSM_GET_ENUM32_RET(pSSM, pPatch->enmType, HMTPRINSTR);
 
             if (pPatch->enmType == HMTPRINSTR_JUMP_REPLACEMENT)
