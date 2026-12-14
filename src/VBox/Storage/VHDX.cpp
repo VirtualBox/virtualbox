@@ -1,4 +1,4 @@
-/* $Id: VHDX.cpp 112403 2026-01-11 19:29:08Z knut.osmundsen@oracle.com $ */
+/* $Id: VHDX.cpp 115410 2026-12-14 14:50:20Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * VHDX - VHDX Disk image, Core Code.
  */
@@ -1151,31 +1151,32 @@ static int vhdxFindAndLoadCurrentHeader(PVHDXIMAGE pImage)
  * @param   cbRegion  Size of the region.
  */
 static int vhdxLoadBatRegion(PVHDXIMAGE pImage, uint64_t offRegion,
-                             size_t cbRegion)
+                             uint32_t cbRegion)
 {
     int rc = VINF_SUCCESS;
-    uint32_t cDataBlocks;
-    uint32_t uChunkRatio;
-    uint32_t cBatEntries;
-    uint32_t cbBatEntries;
     PVhdxBatEntry paBatEntries = NULL;
 
     LogFlowFunc(("pImage=%#p\n", pImage));
 
-    /* Calculate required values first. */
-    uint64_t uChunkRatio64 = (RT_BIT_64(23) * pImage->cbLogicalSector) / pImage->cbBlock;
-    uChunkRatio = (uint32_t)uChunkRatio64; Assert(uChunkRatio == uChunkRatio64);
-    uint64_t cDataBlocks64 = pImage->cbSize / pImage->cbBlock;
-    cDataBlocks = (uint32_t)cDataBlocks64; Assert(cDataBlocks == cDataBlocks64);
+    /* Validate both counts before computing the BAT size. */
+    uint64_t const uChunkRatio64 = (RT_BIT_64(23) * pImage->cbLogicalSector) / pImage->cbBlock;
+    uint64_t const cDataBlocks = pImage->cbSize / pImage->cbBlock + (pImage->cbSize % pImage->cbBlock != 0);
+    if (   !uChunkRatio64
+        || uChunkRatio64 > UINT32_MAX
+        || !cDataBlocks
+        || cDataBlocks > UINT32_MAX)
+        return vdIfError(pImage->pIfError, VERR_VD_GEN_INVALID_HEADER, RT_SRC_POS,
+                         "VHDX: Invalid BAT geometry in image '%s'", pImage->pszFilename);
 
-    if (pImage->cbSize % pImage->cbBlock)
-        cDataBlocks++;
-
-    cBatEntries = cDataBlocks + (cDataBlocks - 1)/uChunkRatio;
-    cbBatEntries = cBatEntries * sizeof(VhdxBatEntry);
-
-    if (cbBatEntries <= cbRegion)
+    uint64_t const cBatEntries64 = cDataBlocks + (cDataBlocks - 1) / uChunkRatio64;
+    uint64_t const cbBatEntries64 = cBatEntries64 * sizeof(VhdxBatEntry);
+    if (cbBatEntries64 <= cbRegion)
     {
+        /* The 32-bit region size bounds both the allocation size and the entry count. */
+        size_t const cbBatEntries = (size_t)cbBatEntries64;
+        uint32_t const cBatEntries = (uint32_t)cBatEntries64;
+        uint32_t const uChunkRatio = (uint32_t)uChunkRatio64;
+
         /*
          * Load the complete BAT region first, convert to host endianess and process
          * it afterwards. The SB entries can be removed because they are not needed yet.
@@ -1245,8 +1246,8 @@ static int vhdxLoadBatRegion(PVHDXIMAGE pImage, uint64_t offRegion,
     }
     else
         rc = vdIfError(pImage->pIfError, VERR_VD_GEN_INVALID_HEADER, RT_SRC_POS,
-                       "VHDX: Mismatch between calculated number of BAT entries and region size (expected %u got %u) for image \'%s\'",
-                       cbBatEntries, cbRegion, pImage->pszFilename);
+                       "VHDX: Mismatch between calculated number of BAT entries and region size (expected %RU64 got %u) for image \'%s\'",
+                       cbBatEntries64, cbRegion, pImage->pszFilename);
 
     if (   RT_FAILURE(rc)
         && paBatEntries)
