@@ -1,4 +1,4 @@
-/* $Id: DevVGA-SVGA.cpp 115383 2026-10-17 13:20:01Z aleksey.ilyushin@oracle.com $ */
+/* $Id: DevVGA-SVGA.cpp 115419 2026-12-14 15:33:33Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * VMware SVGA device.
  *
@@ -5401,7 +5401,14 @@ static void vmsvgaR3FifoHandleExtCmd(PPDMDEVINS pDevIns, PVGASTATE pThis, PVGAST
             }
 # endif
 
-            vmsvgaR3LoadExecFifo(pDevIns->pHlpR3, pThis, pThisCC, pLoadState->pSSM, pLoadState->uVersion, pLoadState->uPass);
+            int rc = vmsvgaR3LoadExecFifo(pDevIns->pHlpR3, pThis, pThisCC, pLoadState->pSSM,
+                                         pLoadState->uVersion, pLoadState->uPass);
+            if (RT_FAILURE(rc))
+            {
+                pDevIns->pHlpR3->pfnSSMSetLoadError(pLoadState->pSSM, rc, RT_SRC_POS,
+                                                  N_("Failed to load VMSVGA screen state"));
+                break;
+            }
 
 # ifdef VBOX_WITH_VMSVGA3D
             if (pThis->svga.f3DEnabled || pThis->svga.fVMSVGA2dGBO)
@@ -7264,6 +7271,32 @@ static int vmsvgaR3LoadExecFifo(PCPDMDEVHLPR3 pHlp, PVGASTATE pThis, PVGASTATECC
 
             if (screen.idScreen < RT_ELEMENTS(pSVGAState->aScreens))
             {
+                /* Validate the screen extent before creating its output target. */
+                uint64_t const cPixels = (uint64_t)screen.cWidth * screen.cHeight;
+                AssertLogRelMsgReturn(   screen.cWidth > 0 && screen.cWidth <= pThis->svga.u32MaxWidth
+                                     && screen.cHeight > 0 && screen.cHeight <= pThis->svga.u32MaxHeight
+                                     && cPixels <= UINT32_MAX / 4,
+                                      ("Invalid screen size: %ux%u\n", screen.cWidth, screen.cHeight),
+                                      VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
+
+                uint32_t const cbScanline = screen.cWidth * 4;
+                if (screen.offVRAM == VMSVGA_VRAM_OFFSET_SCREEN_TARGET)
+                {
+                    /* Screen targets use a tightly packed heap buffer. */
+                    AssertLogRelMsgReturn(screen.cbPitch == cbScanline,
+                                          ("Invalid screen target pitch: %u, expected %u\n", screen.cbPitch, cbScanline),
+                                          VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
+                }
+                else
+                {
+                    AssertLogRelMsgReturn(   screen.offVRAM < pThis->vram_size
+                                         && screen.cbPitch >= cbScanline
+                                         && (uint64_t)screen.cbPitch * screen.cHeight <= pThis->vram_size - screen.offVRAM,
+                                          ("Invalid screen VRAM extent: offset=%#x, pitch=%u, height=%u, VRAM size=%#x\n",
+                                           screen.offVRAM, screen.cbPitch, screen.cHeight, pThis->vram_size),
+                                          VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
+                }
+
                 VMSVGASCREENOBJECT *pScreen = &pSVGAState->aScreens[screen.idScreen];
                 *pScreen = screen;
                 pScreen->fModified = true;
@@ -7276,7 +7309,7 @@ static int vmsvgaR3LoadExecFifo(PCPDMDEVHLPR3 pHlp, PVGASTATE pThis, PVGASTATECC
                 if (uVersion >= VGA_SAVEDSTATE_VERSION_VMSVGA_DX)
                 {
                     uint32_t u32;
-                    pHlp->pfnSSMGetU32(pSSM, &u32); /* Size of screen bitmap. */
+                    rc = pHlp->pfnSSMGetU32(pSSM, &u32); /* Size of screen bitmap. */
                     AssertLogRelRCReturn(rc, rc);
                     if (u32)
                     {
@@ -7284,7 +7317,8 @@ static int vmsvgaR3LoadExecFifo(PCPDMDEVHLPR3 pHlp, PVGASTATE pThis, PVGASTATECC
                                               ("cbOutputBuffer=%RU32, saved buffer size=%RU32\n", pScreen->pScreenOutputTarget->desc.cbOutputBuffer, u32),
                                               VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
 
-                        pHlp->pfnSSMGetMem(pSSM, pScreen->pScreenOutputTarget->desc.pvOutputBuffer, u32);
+                        rc = pHlp->pfnSSMGetMem(pSSM, pScreen->pScreenOutputTarget->desc.pvOutputBuffer, u32);
+                        AssertLogRelRCReturn(rc, rc);
                     }
                 }
             }
@@ -7522,7 +7556,7 @@ int vmsvgaR3LoadExec(PPDMDEVINS pDevIns, PSSMHANDLE pSSM, uint32_t uVersion, uin
     rc = vmsvgaR3RunExtCmdOnFifoThread(pDevIns, pThis, pThisCC, VMSVGA_FIFO_EXTCMD_LOADSTATE, &LoadState, RT_INDEFINITE_WAIT);
     AssertLogRelRCReturn(rc, rc);
 
-    return VINF_SUCCESS;
+    return pHlp->pfnSSMHandleGetStatus(pSSM);
 }
 
 /**
