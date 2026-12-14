@@ -1152,10 +1152,14 @@ SUPR3DECL(int) SUPR3HardenedLdrLoadPlugIn(const char *pszFilename, PRTLDRMOD phL
     AssertReturn(RTPathStartsWithRoot(pszFilename), VERR_INVALID_PARAMETER);
 
 #ifdef VBOX_WITH_HARDENING
+    int rc = SUPR3HardenedVerifyInit();
+    if (RT_FAILURE(rc))
+        return rc;
+
     /*
      * Verify the image file.
      */
-    int rc = supR3HardenedVerifyFile(pszFilename, RTHCUINTPTR_MAX, true /*fMaybe3rdParty*/, pErrInfo);
+    rc = supR3HardenedVerifyFile(pszFilename, RTHCUINTPTR_MAX, true /*fMaybe3rdParty*/, pErrInfo);
     if (RT_FAILURE(rc))
     {
         if (!RTErrInfoIsSet(pErrInfo))
