@@ -1,4 +1,4 @@
-/* $Id: DrvNAT.cpp 112516 2026-01-13 15:36:07Z knut.osmundsen@oracle.com $ */
+/* $Id: DrvNAT.cpp 115432 2026-12-14 17:06:31Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * DrvNATlibslirp - NATlibslirp network transport driver.
  */
@@ -1662,6 +1662,12 @@ static DECLCALLBACK(int) drvNATConstruct(PPDMDRVINS pDrvIns, PCFGMNODE pCfg, uin
         char *pszTmp = NULL;
         rc = pDrvIns->pHlpR3->pfnCFGMQueryStringAllocDef(pCfg, "TFTPPrefix", &pszTmp, "");
         AssertLogRelRCReturn(rc, rc);
+        if (!*pszTmp)
+        {
+            /* Empty or missing prefix should disable TFTP */
+            PDMDrvHlpMMHeapFree(pDrvIns, pszTmp);
+            pszTmp = NULL;
+        }
         slirpCfg.tftp_path = pszTmp;
 
         rc = pDrvIns->pHlpR3->pfnCFGMQueryStringAllocDef(pCfg, "BootFile", &pszTmp, "");
