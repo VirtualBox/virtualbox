@@ -1,4 +1,4 @@
-/* $Id: vrdp.cpp 115413 2026-12-14 15:08:13Z aleksey.ilyushin@oracle.com $ */
+/* $Id: vrdp.cpp 115417 2026-12-14 15:25:35Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * VBox Remote Desktop Protocol.
  */
@@ -927,7 +927,12 @@ int VRDPTP::SendConnectResponse (VRDPInputCtx *pInputCtx, uint8_t u8Result)
         return VERR_VRDP_PROTOCOL_ERROR;                                                            \
     }                                                                                               \
                                                                                                     \
-    RTUtf16ToUtf8 ((RTUTF16 *)pu8, &(__dst));                                                       \
+    rcStrRead = RTUtf16ToUtf8 ((RTUTF16 *)pu8, &(__dst));                                           \
+    if (RT_FAILURE(rcStrRead))                                                                      \
+    {                                                                                               \
+        VRDPTPLOG(("Recv logon info failed to convert UTF-16 to UTF-8 (rc=%Rrc) line %d!!!\n", rcStrRead, __LINE__));  \
+        return VERR_VRDP_PROTOCOL_ERROR;                                                            \
+    }                                                                                               \
 } while (0)
 
 #define VRDP_FIELD_SKIP(__cb) do {                                                                  \
@@ -950,6 +955,7 @@ int VRDPTP::RecvLogonInfo (VRDPInputCtx *pInputCtx)
      * so parse it field by field.
      */
     const uint8_t *pu8;
+    int rcStrRead; /* Shared by VRDP_STRING_FIELD_READ macros */
 
     pInputCtx->DumpRead ();
 
