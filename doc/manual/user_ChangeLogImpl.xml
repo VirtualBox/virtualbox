@@ -73,7 +73,7 @@ Rules for adding a changelog entry to make them look more uniform:
                            So, we use chapter and xpointer="xpointer(/chapter/)" with xi:include. -->
   <sect1>
 
-    <title>Version X.Y.Z (date tbd)</title>
+    <title>Version 7.2.24 (2026-12-15)</title>
 
     <para>This is a maintenance release. The following items were fixed or
       added:</para>
@@ -81,7 +81,7 @@ Rules for adding a changelog entry to make them look more uniform:
     <itemizedlist>
 
       <listitem>
-        <para></para>
+        <para>Security-related fixes.</para>
       </listitem>
 
     </itemizedlist>
@@ -91,7 +91,16 @@ Rules for adding a changelog entry to make them look more uniform:
 
     <title>Version 7.2.22 (2026-10-20)</title>
 
-    <para>This is a maintenance release with security-related fixes.</para>
+    <para>This is a maintenance release. The following items were fixed or
+      added:</para>
+
+    <itemizedlist>
+
+      <listitem>
+        <para>Security-related fixes.</para>
+      </listitem>
+
+    </itemizedlist>
 
   </sect1>
 
