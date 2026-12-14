@@ -1,4 +1,4 @@
-/* $Id: ApplianceImpl.h 111747 2025-11-14 16:43:28Z klaus.espenlaub@oracle.com $ */
+/* $Id: ApplianceImpl.h 115428 2026-12-14 16:52:24Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * VirtualBox COM class implementation
  */
@@ -236,10 +236,10 @@ private:
     bool    i_importEnsureOvaLookAhead(ImportStack &stack);
     RTVFSIOSTREAM i_importOpenSourceFile(ImportStack &stack, Utf8Str const &rstrSrcPath, const char *pszManifestEntry);
     HRESULT i_importCreateAndWriteDestinationFile(Utf8Str const &rstrDstPath,
-                                                  RTVFSIOSTREAM hVfsIosSrc, Utf8Str const &rstrSrcLogNm);
+                                                  RTVFSIOSTREAM hVfsIosSrc, Utf8Str const &rstrSrcLogNm, bool fOverwrite = true);
 
     void    i_importCopyFile(ImportStack &stack, Utf8Str const &rstrSrcPath, Utf8Str const &rstrDstPath,
-                             const char *pszManifestEntry);
+                             const char *pszManifestEntry, bool fOverwrite = true);
     void    i_importDecompressFile(ImportStack &stack, Utf8Str const &rstrSrcPath, Utf8Str const &rstrDstPath,
                                    const char *pszManifestEntry);
     HRESULT i_importCloudImpl(TaskCloud *pTask);
