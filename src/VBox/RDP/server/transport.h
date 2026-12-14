@@ -1,4 +1,4 @@
-/* $Id: transport.h 111747 2025-11-14 16:43:28Z klaus.espenlaub@oracle.com $ */
+/* $Id: transport.h 115435 2026-12-14 17:17:00Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * VBox Remote Desktop Protocol.
  */
@@ -105,7 +105,7 @@ class VRDPTransport
         /* Initialize TLS for the transport connection. */
         virtual int TLSInit(VRDPTRANSPORTID id) = 0;
 
-        /* Enable TLS for the transport connection. */
+        /* Start the TLS handshake. No data is delivered until it completes. */
         virtual int TLSStart(VRDPTRANSPORTID id) = 0;
 
         /* Read specified amount of bytes from transport connection.

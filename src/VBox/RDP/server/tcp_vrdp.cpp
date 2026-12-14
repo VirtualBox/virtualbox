@@ -1,4 +1,4 @@
-/* $Id: tcp_vrdp.cpp 111747 2025-11-14 16:43:28Z klaus.espenlaub@oracle.com $ */
+/* $Id: tcp_vrdp.cpp 115435 2026-12-14 17:17:00Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * VBox Remote Desktop Protocol.
  */
@@ -104,6 +104,7 @@ typedef struct TCPTRANSPORTIDCTX
         RTCRSSL         hSsl;
         RTCRSSLSESSION  hSession;
         bool fPending;
+        uint64_t u64HandshakeDeadline; /* Nonzero while the handshake is in progress. */
     } TLSData;
 
     bool volatile fSendFailed;
@@ -182,6 +183,7 @@ class VRDPTCPTransport: public VRDPTransport
 };
 
 
+static int tlsAccept(TCPTRANSPORTIDCTX *pCtx);
 static void tlsClose(TCPTRANSPORTIDCTX *pCtx);
 
 
@@ -888,6 +890,21 @@ int VRDPTCPTransport::Listen(void)
                 continue;
             }
 
+            if (pIter->TLSData.u64HandshakeDeadline)
+            {
+                /* Retry on each pass because the SSL API can also be waiting to write. */
+                rc = u64NowTS >= pIter->TLSData.u64HandshakeDeadline ? VERR_TIMEOUT : tlsAccept(pIter);
+                if (RT_SUCCESS(rc))
+                    ASMAtomicWriteU64(&pIter->u64LastActivity, u64NowTS);
+                else if (rc != VERR_TRY_AGAIN)
+                {
+                    VRDPLOGREL(("Failed to establish a TLS connection (%Rrc).\n", rc));
+                    clientDisconnect(pIter);
+                }
+                /* The socket may no longer be readable after advancing the handshake. */
+                continue;
+            }
+
             uint32_t fu32Events = 0;
 
             VRDPSOCKET sock = pIter->sock;
@@ -927,9 +944,11 @@ int VRDPTCPTransport::Listen(void)
     /* Transport was shut down. Make sure that clients are notified. */
     RTListForEachSafe(&m_listConnections, pIter, pNext, TCPTRANSPORTIDCTX, nodeConnection)
     {
-        rc = Server()->TransportEvent(pIter->id, VRDP_TRANSPORT_SHUTDOWN);
-        TCPLOG(("Transport shutdown for %d rc = %Rrc!!!\n", pIter->id, rc));
-
+        if (!pIter->TLSData.u64HandshakeDeadline)
+        {
+            rc = Server()->TransportEvent(pIter->id, VRDP_TRANSPORT_SHUTDOWN);
+            TCPLOG(("Transport shutdown for %d rc = %Rrc!!!\n", pIter->id, rc));
+        }
         clientDisconnect(pIter);
     }
 
@@ -1801,17 +1820,23 @@ TCPTRANSPORTIDCTX *VRDPTCPTransport::ctxById(VRDPTRANSPORTID id)
     int rc = RTCrSslCreateSessionForNativeSocket(pCtx->TLSData.hSsl, pCtx->sock,
                                                  RTCRSSLSESSION_F_NON_BLOCKING, &pCtx->TLSData.hSession);
     if (RT_SUCCESS(rc))
+        pCtx->TLSData.u64HandshakeDeadline = VRDPTimeMilliTS() + RT_MS_10SEC;
+    else
     {
-        rc = RTCrSslSessionAccept(pCtx->TLSData.hSession, 0);
-        while (rc == VERR_TRY_AGAIN)
-        {
-            VRDPThreadSleep(10);
-            rc = RTCrSslSessionAccept(pCtx->TLSData.hSession, 0);
-        }
+        VRDPLOGREL(("Failed to establish a TLS connection (%Rrc).\n", rc));
+        tlsClose(pCtx);
     }
 
+    return rc;
+}
+
+/** @thread INPUT */
+static int tlsAccept(TCPTRANSPORTIDCTX *pCtx)
+{
+    int rc = RTCrSslSessionAccept(pCtx->TLSData.hSession, 0);
     if (RT_SUCCESS(rc))
     {
+        pCtx->TLSData.u64HandshakeDeadline = 0;
         pCtx->TLSData.fTLSEnabled = true;
 
         VRDPLOGREL(("Using TLS connection. Protocol: %s\n", RTCrSslSessionGetVersion(pCtx->TLSData.hSession)));
@@ -1819,12 +1844,6 @@ TCPTRANSPORTIDCTX *VRDPTCPTransport::ctxById(VRDPTRANSPORTID id)
         char szBuf[512];
         if (RT_SUCCESS(RTCrSslSessionGetCertIssuerNameAsString(pCtx->TLSData.hSession, szBuf, sizeof(szBuf), NULL)))
             VRDPLOGREL(("Server certificate: [%s]\n", szBuf));
-    }
-    else
-    {
-        VRDPLOGREL(("Failed to establish a TLS connection (%Rrc).\n", rc));
-
-        tlsClose(pCtx);
     }
 
     return rc;
@@ -1840,6 +1859,7 @@ static void tlsClose(TCPTRANSPORTIDCTX *pCtx)
     pCtx->TLSData.hSsl = NIL_RTCRSSL;
     pCtx->TLSData.fTLSEnabled = false;
     pCtx->TLSData.fPending = false;
+    pCtx->TLSData.u64HandshakeDeadline = 0;
 }
 
 
