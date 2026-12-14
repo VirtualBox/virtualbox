@@ -1,4 +1,4 @@
-/* $Id: bmpcomp.cpp 111747 2025-11-14 16:43:28Z klaus.espenlaub@oracle.com $ */
+/* $Id: bmpcomp.cpp 115427 2026-12-14 16:47:07Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * VBox Remote Desktop Protocol.
  */
@@ -1647,23 +1647,25 @@ bool VRDPBitmapCompressedRLE::Output (uint16_t xTile,
         else
         {
             /* Copy with color convertion. */
-            uint32_t cPixels    = ptd->cBitmapWidth * ptd->cHeight;
+            uint32_t cPixels    = (uint32_t)ptd->cBitmapWidth * ptd->cHeight;
             uint8_t  cbDstPixel = (cBitsPerPixel + 7) / 8;
-            uint32_t cbDst      = cPixels * cbDstPixel;
+
+            /* Check capacity before multiplying or writing, also in release builds. */
+            if (cbDstPixel == 0 || cPixels > cbDstIn / cbDstPixel)
+                return false;
+            uint32_t cbDst = cPixels * cbDstPixel;
 
             TESTLOG(("YYY cPixels %d, cbDstPixel %d cbDst %d\n", cPixels, cbDstPixel, cbDst));
 
-            Assert (cbDst <= cbDstIn);
+            if (cbDst > VRDP_MAX_BMP_NETWORK_SIZE)
+            {
+                TESTLOG(("Uncompressed bitmap too big %04X!!!\n", cbDst));
+                return false;
+            }
 
             ConvertColors (ptd->pu8Data, m_cBitsPerPixel, cPixels, pu8Dst, cBitsPerPixel, cbDst);
 
             *pcbDstOut = cbDst;
-
-            if (*pcbDstOut > VRDP_MAX_BMP_NETWORK_SIZE)
-            {
-                TESTLOG(("Uncompressed bitmap too big %04X!!!\n", *pcbDstOut));
-                return false;
-            }
 
             return true;
         }

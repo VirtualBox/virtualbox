@@ -1,4 +1,4 @@
-/* $Id: vrdp.cpp 111747 2025-11-14 16:43:28Z klaus.espenlaub@oracle.com $ */
+/* $Id: vrdp.cpp 115427 2026-12-14 16:47:07Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * VBox Remote Desktop Protocol.
  */
@@ -655,7 +655,20 @@ int VRDPTP::RecvConnectInitial (VRDPInputCtx *pInputCtx)
                 if (cbPacket >= RT_OFFSETOF(RDPClientCoreData, u16HighColorDepth)
                                 + (int)RT_SIZEOFMEMB(RDPClientCoreData, u16HighColorDepth))
                 {
-                    m_bpp = pClientCoreData->u16HighColorDepth;
+                    /* Validate before narrowing the client-supplied value to uint8_t. */
+                    uint16_t const cBitsPerPixel = pClientCoreData->u16HighColorDepth;
+                    switch (cBitsPerPixel)
+                    {
+                        case 8:
+                        case 15:
+                        case 16:
+                        case 24:
+                            m_bpp = (uint8_t)cBitsPerPixel;
+                            break;
+                        default:
+                            VRDPLOGRELLIMIT(16, ("VRDP: Unsupported client color depth: %u\n", cBitsPerPixel));
+                            return VERR_VRDP_PROTOCOL_ERROR;
+                    }
                     VRDPTPLOG(("Client's bpp is %d\n", m_bpp));
                 }
                 else
