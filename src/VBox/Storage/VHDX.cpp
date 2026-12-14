@@ -1,4 +1,4 @@
-/* $Id: VHDX.cpp 115424 2026-12-14 16:31:18Z aleksey.ilyushin@oracle.com $ */
+/* $Id: VHDX.cpp 115436 2026-12-14 17:19:55Z aleksey.ilyushin@oracle.com $ */
 /** @file
  * VHDX - VHDX Disk image, Core Code.
  */
@@ -1654,12 +1654,26 @@ static int vhdxLoadRegionTable(PVHDXIMAGE pImage)
                     pRegTblEntry++;
                 }
 
-                if (fBatRegPresent)
-                    rc = vhdxLoadBatRegion(pImage, RegTblEntryBat.u64FileOffset, RegTblEntryBat.u32Length);
-                else
-                    rc = vdIfError(pImage->pIfError, VERR_VD_GEN_INVALID_HEADER, RT_SRC_POS,
-                                   "VHDX: BAT region in image \'%s\' is missing",
-                                   pImage->pszFilename);
+                if (RT_SUCCESS(rc))
+                {
+                    if (!fBatRegPresent)
+                        rc = vdIfError(pImage->pIfError, VERR_VD_GEN_INVALID_HEADER, RT_SRC_POS,
+                                       "VHDX: BAT region in image \'%s\' is missing",
+                                       pImage->pszFilename);
+                    else if (   pImage->cbBlock < _1M
+                             || pImage->cbBlock > _256M
+                             || !RT_IS_POWER_OF_TWO(pImage->cbBlock))
+                        rc = vdIfError(pImage->pIfError, VERR_VD_GEN_INVALID_HEADER, RT_SRC_POS,
+                                       "VHDX: Invalid block size %zu in image '%s'",
+                                       pImage->cbBlock, pImage->pszFilename);
+                    else if (   pImage->cbLogicalSector != 512
+                             && pImage->cbLogicalSector != 4096)
+                        rc = vdIfError(pImage->pIfError, VERR_VD_GEN_INVALID_HEADER, RT_SRC_POS,
+                                       "VHDX: Invalid logical sector size %u in image '%s'",
+                                       pImage->cbLogicalSector, pImage->pszFilename);
+                    else
+                        rc = vhdxLoadBatRegion(pImage, RegTblEntryBat.u64FileOffset, RegTblEntryBat.u32Length);
+                }
             }
         }
         else
