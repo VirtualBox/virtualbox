@@ -99,6 +99,12 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>VMM: Memory ballooning requests are now refused when VirtualBox
+          runs on Hyper-V or KVM, instead of being accepted and ending in a
+          Guru Meditation later (github:gh-863)</para>
+      </listitem>
+
+      <listitem>
         <para>VBoxManage: Added natnetwork log and dhcpserver log commands
           to display NAT network and DHCP server log files</para>
       </listitem>
