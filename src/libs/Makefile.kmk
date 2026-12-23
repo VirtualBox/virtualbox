@@ -1,4 +1,4 @@
-# $Id: Makefile.kmk 115404 2026-12-10 14:42:18Z aleksey.ilyushin@oracle.com $
+# $Id: Makefile.kmk 115443 2026-12-23 14:20:58Z aleksey.ilyushin@oracle.com $
 ## @file
 # Top-level makefile for the external libraries.
 #
@@ -100,7 +100,7 @@ if   defined(VBOX_WITH_LIBTPMS) \
   && !defined(VBOX_ONLY_BUILD) \
   && "$(intersects $(KBUILD_TARGET_ARCH),$(VBOX_SUPPORTED_HOST_ARCHS))" != "" \
   && ("$(SDK_VBoxLibTpms_INCS)" == "$(SDK_VBoxLibTpms_VBOX_DEFAULT_INCS)")
- include $(PATH_SUB_CURRENT)/libtpms-0.10.2/Makefile.kmk
+ include $(PATH_SUB_CURRENT)/libtpms-0.10.3/Makefile.kmk
 endif
 
 
