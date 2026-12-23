@@ -649,11 +649,21 @@ TPM_RESULT TPM_NVIndexEntries_Load(TPM_NV_INDEX_ENTRIES *tpm_nv_index_entries,
     if (rc == 0) {
 	rc = TPM_Load32(&(tpm_nv_index_entries->nvIndexCount), stream, stream_size); 
     }
+    if (rc == 0) {
+        if (sizeof(TPM_NV_DATA_SENSITIVE) * (uint64_t)tpm_nv_index_entries->nvIndexCount > UINT32_MAX) {
+            rc = TPM_SIZE;
+        }
+    }
     /* allocate memory for the array, nvIndexCount TPM_NV_DATA_SENSITIVE structures */
     if ((rc == 0) && (tpm_nv_index_entries->nvIndexCount > 0)) {
 	printf("  TPM_NVIndexEntries_Load: Loading %u slots\n", tpm_nv_index_entries->nvIndexCount);
 	rc = TPM_Malloc((unsigned char **)&(tpm_nv_index_entries->tpm_nvindex_entry),
 			sizeof(TPM_NV_DATA_SENSITIVE) * tpm_nv_index_entries->nvIndexCount);
+    }
+    /* If there is no array, nvIndexCount must not remain at the value read from the stream,
+       otherwise TPM_NVIndexEntries_Delete() would iterate over a NULL array. */
+    if ((rc != 0) && (tpm_nv_index_entries->tpm_nvindex_entry == NULL)) {
+	tpm_nv_index_entries->nvIndexCount = 0;
     }
     /* immediately after allocating, initialize so that _Delete is safe even on a _Load error */
     for (i = 0 ; (rc == 0) && (i < tpm_nv_index_entries->nvIndexCount) ; i++) {
@@ -867,6 +877,11 @@ TPM_RESULT TPM_NVIndexEntries_GetVolatile(TPM_NV_DATA_ST **tpm_nv_data_st, /* fr
     }
     /* allocate memory for the array, nvIndexCount TPM_NV_DATA_SENSITIVE structures */
     if ((rc == 0) && (usedCount > 0)) {
+        if (sizeof(TPM_NV_DATA_ST) * (uint64_t)usedCount > UINT32_MAX) {
+            rc = TPM_SIZE;
+        }
+    }
+    if ((rc == 0) && (usedCount > 0)) {
 	printf("  TPM_NVIndexEntries_GetVolatile: Aloocating for %u used slots\n", usedCount);
 	rc = TPM_Malloc((unsigned char **)tpm_nv_data_st,
 			sizeof(TPM_NV_DATA_ST) * usedCount);
@@ -993,6 +1008,12 @@ TPM_RESULT TPM_NVIndexEntries_GetFreeEntry(TPM_NV_DATA_SENSITIVE **tpm_nv_data_s
 	}
     }
     /* need to expand the array */
+    if ((rc == 0) && !done) {
+        if (sizeof(TPM_NV_DATA_SENSITIVE) * ((uint64_t)i + 1) > UINT32_MAX) {
+	    *tpm_nv_data_sensitive = NULL;
+            rc = TPM_SIZE;
+        }
+    }
     if ((rc == 0) && !done) {
 	*tpm_nv_data_sensitive = NULL;
 	rc = TPM_Realloc((unsigned char **)&(tpm_nv_index_entries->tpm_nvindex_entry),
@@ -1526,6 +1547,11 @@ TPM_RESULT TPM_Process_NVReadValue(tpm_state_t *tpm_state,
 	/* 11. Else (if dataSize is not 0) */
 	else {
 	    if (returnCode == TPM_SUCCESS) {
+		if ((uint64_t)offset + dataSize > UINT32_MAX) {
+		    returnCode = TPM_SIZE;
+		}
+	    }
+	    if (returnCode == TPM_SUCCESS) {
 		/* a. Set S1 to offset + dataSize */
 		s1Last = offset + dataSize; /* set to last data point */
 		/* b. If S1 > D1 -> dataSize return TPM_NOSPACE */
@@ -1562,6 +1588,11 @@ TPM_RESULT TPM_Process_NVReadValue(tpm_state_t *tpm_state,
     /* DIR read */
     if (returnCode == TPM_SUCCESS && dir) {
 	/* DIR is hard coded as a TPM_DIRVALUE array */
+	if (returnCode == TPM_SUCCESS) {
+	    if ((uint64_t)offset + dataSize > UINT32_MAX) {
+		returnCode = TPM_SIZE;
+	    }
+	}
 	if (returnCode == TPM_SUCCESS) {
 	    s1Last = offset + dataSize;	    /* set to last data point */
 	    if (s1Last > TPM_DIGEST_SIZE) {
@@ -1849,6 +1880,11 @@ TPM_RESULT TPM_Process_NVReadValueAuth(tpm_state_t *tpm_state,
 	}
 	/* 9. Else (if dataSize is not 0) */
 	else {
+	    if (returnCode == TPM_SUCCESS) {
+		if ((uint64_t)offset + dataSize > UINT32_MAX) {
+		    returnCode = TPM_SIZE;
+		}
+	    }
 	    if (returnCode == TPM_SUCCESS) {
 		/* a. Set S1 to offset + dataSize */
 		s1Last = offset + dataSize; /* set to last data point */
@@ -2299,6 +2335,11 @@ TPM_RESULT TPM_Process_NVWriteValue(tpm_state_t *tpm_state,
 	/* 15. Else (if dataSize is not 0) */
 	else {
 	    if (returnCode == TPM_SUCCESS) {
+		if ((uint64_t)offset + data.size > UINT32_MAX) {
+		    returnCode = TPM_SIZE;
+		}
+	    }
+	    if (returnCode == TPM_SUCCESS) {
 		/* a. Set S1 to offset + dataSize */
 		s1Last = offset + data.size;	    /* set to last data point */
 		/* b. If S1 > D1 -> dataSize return TPM_NOSPACE */
@@ -2682,6 +2723,11 @@ TPM_RESULT TPM_Process_NVWriteValueAuth(tpm_state_t *tpm_state,
 	}
 	/* 11. Else (if dataSize is not 0) */
 	else {
+	    if (returnCode == TPM_SUCCESS) {
+		if ((uint64_t)offset + data.size > UINT32_MAX) {
+		    returnCode = TPM_SIZE;
+		}
+	    }
 	    if (returnCode == TPM_SUCCESS) {
 		/* a. Set S1 to offset + dataSize */
 		s1Last = offset + data.size;	    /* set to last data point */

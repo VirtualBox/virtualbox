@@ -612,6 +612,13 @@ TPM_RESULT TPM_Process_LoadMaintenanceArchive(tpm_state_t *tpm_state,
 						 newSrk.encData.size,
 						 &(tpm_state->tpm_permanent_data.srk));
     }
+    /* the decrypted data cannot be empty, since it is used as an allocation size */
+    if (returnCode == TPM_SUCCESS) {
+	if (x1InnerWrap_size == 0) {
+	    printf("TPM_Process_LoadMaintenanceArchive: Error, x1 size is zero\n");
+	    returnCode = TPM_BAD_PARAMETER;
+	}
+    }
     /* allocate memory for r1 based on x1 XOR encrypted data */
     if (returnCode == TPM_SUCCESS) {
 	TPM_PrintFour("TPM_Process_LoadMaintenanceArchive: x1", x1InnerWrap);

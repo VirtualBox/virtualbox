@@ -293,7 +293,7 @@ TPM_RESULT TPM_OrdinalAuditStatus_GetAuditStatus(TPM_BOOL *auditStatus,
 	if (ordinal < TPM_ORDINALS_MAX) {
 	    index = ordinal/CHAR_BIT;
 	    offset = ordinal % CHAR_BIT;
-	    bit = 0x01 << offset;
+	    bit = 0x01U << offset;
 	    *auditStatus = tpm_permanent_data->ordinalAuditStatus[index] & bit;
 	}
 	/* handle the TSC ordinals */
@@ -359,7 +359,7 @@ TPM_RESULT TPM_OrdinalAuditStatus_SetAuditStatus(TPM_BOOL *altered,
 	if (ordinal < TPM_ORDINALS_MAX) {
 	    index = ordinal/CHAR_BIT;
 	    offset = ordinal % CHAR_BIT;
-	    bit = 0x01 << offset;
+	    bit = 0x01U << offset;
 	    /* determine if the bit is to be altered */
 	    if (((tpm_permanent_data->ordinalAuditStatus[index] & bit) && !auditStatus) ||
 		(!(tpm_permanent_data->ordinalAuditStatus[index] & bit) && auditStatus)) {

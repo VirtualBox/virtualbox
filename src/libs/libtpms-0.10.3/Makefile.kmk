@@ -1,4 +1,4 @@
-# $Id: Makefile.kmk 115441 2026-12-23 11:19:31Z aleksey.ilyushin@oracle.com $
+# $Id: Makefile.kmk 115442 2026-12-23 14:20:30Z aleksey.ilyushin@oracle.com $
 ## @file
 # Sub-Makefile for the libtpms library.
 #
@@ -28,7 +28,7 @@
 SUB_DEPTH = ../../..
 include $(KBUILD_PATH)/subheader.kmk
 
-VBOX_PATH_LIBTPMS = $(PATH_ROOT)/src/libs/libtpms-0.10.2
+VBOX_PATH_LIBTPMS = $(PATH_ROOT)/src/libs/libtpms-0.10.3
 
 LIBRARIES += VBox-libtpms_tpm12 VBox-libtpms_tpm2 VBox-libtpms
 VBox-libtpms_tpm12_TEMPLATE       = VBoxR3DllNonPedantic

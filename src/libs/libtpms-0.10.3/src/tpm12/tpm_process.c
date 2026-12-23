@@ -2290,7 +2290,7 @@ TPM_RESULT TPM_OrdinalTable_ParseWrappedCmd(uint32_t *datawStart,
 	    authLen = 0;
 	    break;
 	}
-	if (paramSize < *datawStart + authLen) {
+	if (paramSize < (uint64_t)*datawStart + authLen) {
 	    printf("TPM_OrdinalTable_ParseWrappedCmd: Error, "
 		   "paramSize %u less than datawStart %u + authLen %u\n",
 		   paramSize, *datawStart, authLen);
@@ -2397,7 +2397,7 @@ TPM_RESULT TPM_OrdinalTable_ParseWrappedRsp(uint32_t *datawStart,
 		authLen = 0;
 		break;
 	    }
-	    if (paramSize < *datawStart + authLen) {
+	    if (paramSize < (uint64_t)*datawStart + authLen) {
 		printf("TPM_OrdinalTable_ParseWrappedRsp: Error, "
 		       "paramSize %u less than datawStart %u + authLen %u\n",
 		       paramSize, *datawStart, authLen);
@@ -2738,7 +2738,8 @@ TPM_RESULT TPM_Process_GetCommandParams(TPM_TAG *tag,
     }
     /* check the paramSize against the command_size */
     if (rc == 0) {
-	if (*paramSize !=
+	if ((uint64_t)*command_size + sizeof(TPM_TAG) + sizeof(uint32_t) + sizeof(TPM_COMMAND_CODE) > UINT32_MAX ||
+	    *paramSize !=
 	    *command_size + sizeof(TPM_TAG) + sizeof(uint32_t) + sizeof(TPM_COMMAND_CODE)) {
 
 	    printf("TPM_Process_GetCommandParams: Error, "
@@ -2787,7 +2788,9 @@ TPM_RESULT TPM_Process_GetResponseParams(TPM_TAG *tag,
     }
     /* check the paramSize against the response_size */
     if (rc == 0) {
-	if (*paramSize != (*response_size + sizeof(TPM_TAG) +
+	if ((uint64_t)*response_size + sizeof(TPM_TAG) + sizeof(uint32_t) +
+	    sizeof(TPM_RESULT) > UINT32_MAX ||
+	    *paramSize != (*response_size + sizeof(TPM_TAG) +
 			   sizeof(uint32_t) + sizeof(TPM_RESULT))) {
 	    
 	    printf("TPM_Process_GetResponseParams: Error, "

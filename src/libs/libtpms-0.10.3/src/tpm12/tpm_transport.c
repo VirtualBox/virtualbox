@@ -82,7 +82,7 @@ TPM_RESULT TPM_Transport_CryptMgf1(unsigned char *dest,
     printf("  TPM_Transport_CryptMgf1: size %u index %u len %u\n", size, index, len); 
     /* sanity check the length */
     if (rc == 0) {
-	if (index + len > size) {
+	if ((uint64_t)index + len > size) {
 	    printf("TPM_Transport_CryptMgf1: Error (fatal), bad size\n"); 
 	    rc = TPM_FAIL;	/* internal error, should never occur */
 	}
@@ -131,7 +131,7 @@ TPM_RESULT TPM_Transport_CryptSymmetric(unsigned char *dest,
     printf("  TPM_Transport_CryptSymmetric: size %u index %u len %u\n", size, index, len); 
     /* sanity check the length */
     if (rc == 0) {
-	if (index + len > size) {
+	if ((uint64_t)index + len > size) {
 	    printf("TPM_Transport_CryptSymmetric: Error (fatal), bad size\n"); 
 	    rc = TPM_FAIL;	/* internal error, should never occur */
 	}
@@ -1975,7 +1975,7 @@ TPM_RESULT TPM_Process_ExecuteTransport(tpm_state_t *tpm_state,
     /* 3. If LEN1 is less than 0, or if ORDw is unknown, unimplemented, or cannot be determined
        a. Return TPM_BAD_PARAMETER */
     if (returnCode == TPM_SUCCESS) {
-	if (wrappedCmd.size < e1Dataw + len1) {
+	if ((uint64_t)e1Dataw + len1 > wrappedCmd.size) {
 	    printf("TPM_Process_ExecuteTransport: Error (fatal), wrappedCmdSize %u e1 %u len1 %u\n",
 		   wrappedCmd.size, e1Dataw, len1);
 	    returnCode = TPM_FAIL;	/* internal error, should never occur */

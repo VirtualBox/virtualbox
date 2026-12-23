@@ -297,6 +297,11 @@ TPM_RESULT TPM_SizedBuffer_Append32(TPM_SIZED_BUFFER *tpm_sized_buffer,
            tpm_sized_buffer->size, uint32);
     /* allocate space for another uint32_t */
     if (rc == 0) {
+        if ((uint64_t)tpm_sized_buffer->size + sizeof(uint32_t) > UINT32_MAX) {
+            rc = TPM_SIZE;
+        }
+    }
+    if (rc == 0) {
         rc = TPM_Realloc(&(tpm_sized_buffer->buffer),
                          tpm_sized_buffer->size + sizeof(uint32_t));
     }

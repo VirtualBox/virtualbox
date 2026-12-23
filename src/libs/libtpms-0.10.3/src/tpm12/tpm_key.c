@@ -391,7 +391,7 @@ TPM_RESULT TPM_Key_LoadPubData(TPM_KEY *tpm_key,	/* result */
     /* peek at the first byte */
     if (rc == 0) {
 	/* TPM_KEY[0] is major (non zero) */
-	if ((*stream)[0] != 0) {
+	if (*stream_size > 0 && (*stream)[0] != 0) {
 	    /* load ver */
 	    if (rc == 0) {
 		rc = TPM_StructVer_Load(&(tpm_key->ver), stream, stream_size);
@@ -3082,7 +3082,7 @@ TPM_RESULT TPM_KeyHandleEntry_Store(TPM_STORE_BUFFER *sbuffer,
 void TPM_KeyHandleEntry_Delete(TPM_KEY_HANDLE_ENTRY *tpm_key_handle_entry)
 {
     if (tpm_key_handle_entry != NULL) {
-	if (tpm_key_handle_entry->handle != 0) {
+	if (tpm_key_handle_entry->key != NULL) {
 	    printf(" TPM_KeyHandleEntry_Delete: Deleting %08x\n", tpm_key_handle_entry->handle);
 	    TPM_Key_Delete(tpm_key_handle_entry->key);
 	    free(tpm_key_handle_entry->key);

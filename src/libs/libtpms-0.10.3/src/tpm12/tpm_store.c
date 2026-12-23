@@ -562,7 +562,7 @@ TPM_RESULT TPM_Bitmap_Load(TPM_BOOL *tpm_bool,
         }
     }   
     if (rc == 0) {
-        *tpm_bool = (tpm_bitmap & (1 << (*pos))) != 0;
+        *tpm_bool = (tpm_bitmap & (1U << (*pos))) != 0;
 	(*pos)++;
     }
     return rc;
@@ -589,7 +589,7 @@ TPM_RESULT TPM_Bitmap_Store(uint32_t *tpm_bitmap,
     }   
     if (rc == 0) {
         if (tpm_bool) {
-            *tpm_bitmap |= (1 << (*pos));
+            *tpm_bitmap |= (1U << (*pos));
         }
         (*pos)++;
     }   

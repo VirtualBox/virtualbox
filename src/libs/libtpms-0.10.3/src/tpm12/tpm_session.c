@@ -2282,7 +2282,7 @@ TPM_RESULT TPM_Process_DSAP(tpm_state_t *tpm_state,
 							tpm_state->tpm_permanent_flags.FIPS);
     }
     if (returnCode == TPM_SUCCESS) {
-	if (entityType == TPM_ET_DEL_KEY_BLOB) {
+	if ((entityType & 0x00ff) == TPM_ET_DEL_KEY_BLOB) {
 	    /* map the entity type to a key */
 	    authSession->entityTypeByte = TPM_ET_KEYHANDLE;
 	    /* Save the entityDigest for comparison during use.	 */
@@ -2298,7 +2298,7 @@ TPM_RESULT TPM_Process_DSAP(tpm_state_t *tpm_state,
 	    TPM_Digest_Copy(authSession->entityDigest, tpm_state->tpm_permanent_data.ownerAuth);
 	    /* Save the TPM_DELEGATE_PUBLIC to check the permissions and pcrInfo at DSAP session
 	       use. */
-	    if (entityType == TPM_ET_DEL_OWNER_BLOB) {
+	    if ((entityType & 0x00ff) == TPM_ET_DEL_OWNER_BLOB) {
 		returnCode = TPM_DelegatePublic_Copy(&(authSession->pub),
 						     &(b1DelegateOwnerBlob.pub));
 	    }
@@ -3751,28 +3751,36 @@ TPM_RESULT TPM_Process_LoadContext(tpm_state_t *tpm_state,
 						       keepHandle,
 						       tpm_state->tpm_key_handle_entries,
 						       &tpm_key_handle_entry);
-	    key_added = TRUE;
+	    if (returnCode == TPM_SUCCESS) {
+		key_added = TRUE;
+	    }
 	    break;
 	  case TPM_RT_AUTH:
 	    returnCode = TPM_AuthSessions_AddEntry(&(b1ContextBlob.handle),	/* input/output */
 						   keepHandle,
 						   v1StClearData->authSessions,
 						   &tpm_auth_session_data);
-	    auth_session_added = TRUE;
+	    if (returnCode == TPM_SUCCESS) {
+		auth_session_added = TRUE;
+	    }
 	    break;
 	  case TPM_RT_TRANS:
 	    returnCode = TPM_TransportSessions_AddEntry(&(b1ContextBlob.handle), /* input/output */
 							keepHandle,
 							v1StClearData->transSessions,
 							&tpm_transport_internal);
-	    trans_session_added = TRUE;
+	    if (returnCode == TPM_SUCCESS) {
+		trans_session_added = TRUE;
+	    }
 	    break;
 	  case TPM_RT_DAA_TPM:
 	    returnCode = TPM_DaaSessions_AddEntry(&(b1ContextBlob.handle),	/* input/output */
 						  keepHandle,
 						  v1StClearData->daaSessions,
 						  &tpm_daa_session_data);
-	    daa_session_added = TRUE;
+	    if (returnCode == TPM_SUCCESS) {
+		daa_session_added = TRUE;
+	    }
 	    break;
 	  default:
 	    printf("TPM_Process_LoadContext: Error, invalid resourceType %08x\n",

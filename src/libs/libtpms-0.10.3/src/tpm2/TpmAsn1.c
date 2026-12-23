@@ -186,6 +186,7 @@ BOOL ASN1GetBitStringValue(ASN1UnmarshalContext* ctx, UINT32* val)
     inputBits = (8 * length) - shift;
     // the shift count has to make sense
     GOTO_ERROR_UNLESS((shift < 8) && ((length > 0) || (shift == 0)));
+    GOTO_ERROR_UNLESS(inputBits <= 32);
     // if there are any bytes left
     for(; length > 1; length--)
 	{
@@ -199,7 +200,7 @@ BOOL ASN1GetBitStringValue(ASN1UnmarshalContext* ctx, UINT32* val)
 	    // for the last octet, just shift the accumulated value enough to
 	    // accept the significant bits in the last octet and shift the last
 	    // octet down
-	    GOTO_ERROR_UNLESS(((value & (0xFF000000 << (8 - shift)))) == 0);
+	    GOTO_ERROR_UNLESS(((value & ((UINT32)0xFF000000 << shift))) == 0);
 	    value = (value << (8 - shift)) + (NEXT_OCTET(ctx) >> shift);
 	}
     // 'Left justify' the result
@@ -451,9 +452,13 @@ ASN1PushInteger(ASN1MarshalContext* ctx,     // IN/OUT: buffer context
 		BYTE*               integer  // IN: big-endian integer
 		)
 {
+    GOTO_ERROR_UNLESS(iLen > 0 && integer != NULL);
     // no leading 0's
-    while((*integer == 0) && (--iLen > 0))
-	integer++;
+    while((iLen > 1) && (*integer == 0))
+	{
+	    integer++;
+	    iLen--;
+	}
     // Move the bytes to the buffer
     ASN1PushBytes(ctx, iLen, integer);
     // if needed, add a leading byte of 0 to make the number positive
@@ -463,6 +468,9 @@ ASN1PushInteger(ASN1MarshalContext* ctx,     // IN/OUT: buffer context
     // element is the sum of those octets and the adjusted input size.
     iLen += ASN1PushTagAndLength(ctx, ASN1_INTEGER, iLen);
     return iLen;
+ Error:
+    ctx->offset = -1;
+    return 0;
 }
 
 //*** ASN1PushOID()
@@ -475,7 +483,7 @@ ASN1PushInteger(ASN1MarshalContext* ctx,     // IN/OUT: buffer context
 INT16
 ASN1PushOID(ASN1MarshalContext* ctx, const BYTE* OID)
 {
-    if((*OID == ASN1_OBJECT_IDENTIFIER) && ((OID[1] & 0x80) == 0))
+    if((OID != NULL) && (*OID == ASN1_OBJECT_IDENTIFIER) && ((OID[1] & 0x80) == 0))
 	{
 	    return ASN1PushBytes(ctx, OID[1] + 2, OID);
 	}

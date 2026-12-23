@@ -62,6 +62,10 @@
 
 MUST_BE(CONTEXT_INTEGRITY_HASH_ALG == TPM_ALG_SHA512);
 
+#if !defined(SMAC_IMPLEMENTED) || !SMAC_IMPLEMENTED || !defined(ALG_CMAC) || !ALG_CMAC
+# error SMAC_IMPLEMENTED and ALG_CMAC must be set for SMAC/CMAC support
+#endif
+
 /*
  * The TPM2 maintains a pcrAllocated shadow variable; the current active one is
  * in gp.pcrAllocated and the one to be active after reboot is in NVRAM. So,
@@ -184,9 +188,16 @@ block_skip_read(BOOL needs_block, BYTE **buffer, INT32 *size,
             rc = TPM_RC_BAD_PARAMETER;
         } else if (has_block && !needs_block) {
             /* byte stream has the data but we don't need them */
-            *buffer += blocksize;
-            *size -= blocksize;
-            *skip_code = TRUE;
+            if (*size < 0 || (UINT32)blocksize > (UINT32)*size) {
+                /* blocksize would advance the cursor past the end of the
+                 * input buffer -> reject rather than skip out of bounds
+                 */
+                rc = TPM_RC_INSUFFICIENT;
+            } else {
+                *buffer += blocksize;
+                *size -= blocksize;
+                *skip_code = TRUE;
+            }
         } else if (!has_block && !needs_block) {
             /* no block but also none needed */
             *skip_code = TRUE;
@@ -315,10 +326,15 @@ static UINT16
 String_Marshal(const char *source, BYTE **buffer, INT32 *size)
 {
     UINT16 written = 0;
+    size_t slen = 0;
     UINT16 len = 0;
 
-    if (source)
-        len = (UINT16)strlen(source) + 1;
+    if (source) {
+        slen = strlen(source);
+        pAssert(slen <= MAX_PROFILE_SIZE); // no string may be bigger than MAX_PROFILE_SIZE (32kb)
+        slen++;
+    }
+    len = slen;
     written += UINT16_Marshal(&len, buffer, size);
 
     if (len > 0 && *size >= len) {
@@ -347,17 +363,29 @@ String_Unmarshal(char **target, BYTE **buffer, INT32 *size)
         if (*size < len) {
             rc = TPM_RC_INSUFFICIENT;
         } else if (len > 0) {
-            *target = malloc(len);
-            if (!*target) {
-                rc = TPM_RC_MEMORY;
+            if (len - 1 > MAX_PROFILE_SIZE) {
+                rc = TPM_RC_SIZE;
+            } else {
+                *target = malloc(len);
+                if (!*target) {
+                    rc = TPM_RC_MEMORY;
+                }
             }
         }
     }
     if (rc == TPM_RC_SUCCESS) {
         if (len > 0) {
-            memcpy(*target, *buffer, len);
-            *buffer += len;
-            *size -= len;
+            char *t = *target;
+
+            memcpy(t, *buffer, len);
+            if (t[len - 1] == 0) { // ensure NUL-terminated string
+                *buffer += len;
+                *size -= len;
+            } else {
+                free(t);
+                *target = NULL;
+                rc = TPM_RC_VALUE; // something wrong with the stream
+            }
         }
     }
 
@@ -1262,6 +1290,22 @@ skip_future_versions:
     return rc;
 }
 
+/*
+ * Check the hash algorithm of a hierarchy's authPolicy that was read from
+ * the state. It must be TPM_ALG_NULL or an implemented hash algorithm. The
+ * value 0 is also accepted since the data is zero-initialized until
+ * TPM2_Startup() (or TPM2_SetPrimaryPolicy()) sets it to a defined value.
+ */
+static TPM_RC
+HierarchyPolicyAlg_Check(TPM_ALG_ID alg, const char *name)
+{
+    if (alg != 0 && !CryptHashIsValidAlg(alg, TRUE)) {
+        TPMLIB_LogTPM2Error("%s: Invalid hash algorithm 0x%x\n", name, alg);
+        return TPM_RC_BAD_PARAMETER;
+    }
+    return TPM_RC_SUCCESS;
+}
+
 #define STATE_CLEAR_DATA_MAGIC  0x98897667
 #define STATE_CLEAR_DATA_VERSION 2
 
@@ -1315,6 +1359,9 @@ STATE_CLEAR_DATA_Unmarshal(STATE_CLEAR_DATA *data, BYTE **buffer, INT32 *size)
     }
     if (rc == TPM_RC_SUCCESS) {
         rc = UINT16_Unmarshal(&data->platformAlg, buffer, size);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        rc = HierarchyPolicyAlg_Check(data->platformAlg, "STATE_CLEAR_DATA platformAlg");
     }
     if (rc == TPM_RC_SUCCESS) {
         rc = TPM2B_DIGEST_Unmarshal(&data->platformPolicy, buffer, size);
@@ -1468,7 +1515,7 @@ skip_alg_ecc:
         BLOCK_SKIP_READ(skip_future_versions, hdr.version >= 3, buffer, size,
                         "STATE_RESET_DATA", "version 3 or later");
         if (rc == TPM_RC_SUCCESS) {
-            rc = SEED_COMPAT_LEVEL_Unmarshal(&gr.nullSeedCompatLevel,
+            rc = SEED_COMPAT_LEVEL_Unmarshal(&data->nullSeedCompatLevel,
                                              buffer, size, "nullSeed");
         }
 
@@ -1731,6 +1778,18 @@ HASH_STATE_TYPE_Marshal(HASH_STATE_TYPE *data, BYTE **buffer, INT32 *size)
 {
     UINT16 written;
 
+    switch (*data) {
+        case HASH_STATE_EMPTY:
+        case HASH_STATE_HASH:
+        case HASH_STATE_HMAC:
+        case HASH_STATE_SMAC:
+            break;
+        default:
+            TPMLIB_LogTPM2Error("HASH_STATE_TYPE: Marshalling unsupported type %u\n",
+                                *data);
+            pAssert(FALSE);
+            break;
+    }
     written = UINT8_Marshal(data, buffer, size);
 
     return written;
@@ -1739,7 +1798,28 @@ HASH_STATE_TYPE_Marshal(HASH_STATE_TYPE *data, BYTE **buffer, INT32 *size)
 static UINT16
 HASH_STATE_TYPE_Unmarshal(HASH_STATE_TYPE *data, BYTE **buffer, INT32 *size)
 {
-    return UINT8_Unmarshal(data, buffer, size);
+    TPM_RC rc = TPM_RC_SUCCESS;
+
+    if (rc == TPM_RC_SUCCESS) {
+        rc = UINT8_Unmarshal(data, buffer, size);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        switch (*data) {
+        case HASH_STATE_EMPTY:
+        case HASH_STATE_HASH:
+        case HASH_STATE_HMAC:
+        case HASH_STATE_SMAC:
+            break;
+        default:
+            /*
+             * State blobs from ~v0.6 may contain undefined values for HASH_STATE_TYPE
+             * likely due to OBJECTs not having been cleared. Normalize them.
+             */
+            *data = HASH_STATE_EMPTY;
+            break;
+        }
+    }
+    return rc;
 }
 
 static inline UINT16
@@ -1861,6 +1941,12 @@ tpmHashStateSHA1_Unmarshal(tpmHashStateSHA1_t *data, BYTE **buffer, INT32 *size)
     if (rc == TPM_RC_SUCCESS) {
         rc = UINT32_Unmarshal(&data->num, buffer, size);
     }
+    if (rc == TPM_RC_SUCCESS && data->num >= sizeof(data->data)) {
+        TPMLIB_LogTPM2Error("HASH_STATE_SHA1: Bad num for data; "
+                            "must be < %zu, got %u\n",
+                            sizeof(data->data), data->num);
+        rc = TPM_RC_BAD_PARAMETER;
+    }
 
     /* version 2 starts having indicator for next versions that we can skip;
        this allows us to downgrade state */
@@ -1970,8 +2056,20 @@ tpmHashStateSHA256_Unmarshal(tpmHashStateSHA256_t *data, BYTE **buffer, INT32 *s
     if (rc == TPM_RC_SUCCESS) {
         rc = UINT32_Unmarshal(&data->num, buffer, size);
     }
+    if (rc == TPM_RC_SUCCESS && data->num >= sizeof(data->data)) {
+        TPMLIB_LogTPM2Error("HASH_STATE_SHA256: Bad num for data; "
+                            "must be < %zu, got %u\n",
+                            sizeof(data->data), data->num);
+        rc = TPM_RC_BAD_PARAMETER;
+    }
     if (rc == TPM_RC_SUCCESS) {
         rc = UINT32_Unmarshal(&data->md_len, buffer, size);
+    }
+    if (rc == TPM_RC_SUCCESS && data->md_len > SHA256_DIGEST_SIZE) {
+        TPMLIB_LogTPM2Error("HASH_STATE_SHA256: Bad md_len; "
+                            "must be <= %u, got %u\n",
+                            SHA256_DIGEST_SIZE, data->md_len);
+        rc = TPM_RC_BAD_PARAMETER;
     }
 
     /* version 2 starts having indicator for next versions that we can skip;
@@ -2097,8 +2195,24 @@ tpmHashStateSHA512_Unmarshal(SHA512_CTX *data, BYTE **buffer, INT32 *size,
     if (rc == TPM_RC_SUCCESS) {
         rc = UINT32_Unmarshal(&data->num, buffer, size);
     }
+    if (rc == TPM_RC_SUCCESS && data->num >= sizeof(data->u.p)) {
+        TPMLIB_LogTPM2Error("HASH_STATE_SHA512: Bad num for u.p; "
+                            "must be < %zu, got %u\n",
+                            sizeof(data->u.p), data->num);
+        rc = TPM_RC_BAD_PARAMETER;
+    }
     if (rc == TPM_RC_SUCCESS) {
         rc = UINT32_Unmarshal(&data->md_len, buffer, size);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        UINT32 max_md_len = (hashAlg == ALG_SHA384_VALUE) ? SHA384_DIGEST_SIZE
+                                                          : SHA512_DIGEST_SIZE;
+        if (data->md_len > max_md_len) {
+            TPMLIB_LogTPM2Error("HASH_STATE_SHA512: Bad md_len; "
+                                "must be <= %u, got %u\n",
+                                max_md_len, data->md_len);
+            rc = TPM_RC_BAD_PARAMETER;
+        }
     }
 
     /* version 2 starts having indicator for next versions that we can skip;
@@ -2115,12 +2229,190 @@ skip_future_versions:
 }
 #endif
 
+static UINT16
+SMAC_METHODS_Marshal(SMAC_METHODS *smacMethods, BYTE **buffer, INT32 *size,
+                     TPM_ALG_ID *selector)
+{
+    if (smacMethods->data == CryptCmacData && smacMethods->end == CryptCmacEnd) {
+        *selector = TPM_ALG_CMAC;
+    } else {
+        pAssert(FALSE);
+    }
+    return TPM_ALG_ID_Marshal(selector, buffer, size);
+}
+
+static TPM_RC
+SMAC_METHODS_Unmarshal(SMAC_METHODS *smacMethods, BYTE **buffer, INT32 *size, TPM_ALG_ID *selector)
+{
+    TPM_RC rc = TPM_RC_SUCCESS;
+
+    if (rc == TPM_RC_SUCCESS) {
+        rc = TPM_ALG_ID_Unmarshal(selector, buffer, size);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        switch (*selector) {
+        case TPM_ALG_CMAC:
+            smacMethods->data = CryptCmacData;
+            smacMethods->end = CryptCmacEnd;
+            break;
+        default:
+            rc = TPM_RC_BAD_PARAMETER;
+            break;
+        }
+    }
+    return rc;
+}
+
+#define TPM_CMAC_STATE_MAGIC     0xab658cde
+#define TPM_CMAC_STATE_VERSION   1
+
+static UINT16
+tpmCmacState_Marshal(tpmCmacState_t *state, BYTE **buffer, INT32 *size)
+{
+    UINT16 written = 0;
+
+    written += NV_HEADER_Marshal(buffer, size,
+                                 TPM_CMAC_STATE_VERSION,
+                                 TPM_CMAC_STATE_MAGIC, 1);
+    written += TPM_ALG_ID_Marshal(&state->symAlg, buffer, size);
+    written += UINT16_Marshal(&state->keySizeBits, buffer, size);
+    written += UINT16_Marshal((UINT16 *)&state->bcount, buffer, size);
+    written += TPM2B_IV_Marshal(&state->iv, buffer, size);
+    written += TPM2B_SYM_KEY_Marshal(&state->symKey, buffer, size);
+
+    return written;
+}
+
+static TPM_RC
+tpmCmacState_Unmarshal(tpmCmacState_t *state, BYTE **buffer, INT32 *size)
+{
+    TPM_RC rc = 0;
+    NV_HEADER hdr;
+
+    if (rc == TPM_RC_SUCCESS) {
+        rc = NV_HEADER_Unmarshal(&hdr, buffer, size,
+                                 TPM_CMAC_STATE_VERSION,
+                                 TPM_CMAC_STATE_MAGIC);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        rc = TPM_ALG_ID_Unmarshal(&state->symAlg, buffer, size);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        rc = UINT16_Unmarshal(&state->keySizeBits, buffer, size);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        rc = UINT16_Unmarshal((UINT16 *)&state->bcount, buffer, size);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        rc = TPM2B_IV_Unmarshal(&state->iv, buffer, size);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        rc = TPM2B_SYM_KEY_Unmarshal(&state->symKey, buffer, size);
+    }
+    if (rc == TPM_RC_SUCCESS &&
+        (state->bcount < 0 ||
+         state->bcount > state->iv.t.size ||
+         BITS_TO_BYTES(state->keySizeBits) != state->symKey.t.size ||
+         state->iv.t.size == 0 ||
+         CryptGetSymmetricBlockSize(state->symAlg, state->keySizeBits) !=
+             state->iv.t.size)) {
+        rc = TPM_RC_BAD_PARAMETER;
+    }
+    return rc;
+}
+
+#define SMAC_STATES_MAGIC 0x5f9a5962
+#define SMAC_STATES_VERSION 1
+
+static UINT16
+SMAC_STATES_Marshal(SMAC_STATES *state, BYTE **buffer, INT32 *size, TPM_ALG_ID selector)
+{
+    UINT16 written = 0;
+
+    written += NV_HEADER_Marshal(buffer, size,
+                                 SMAC_STATES_VERSION,
+                                 SMAC_STATES_MAGIC, 1);
+
+    switch (selector) {
+    case TPM_ALG_CMAC:
+        written += tpmCmacState_Marshal(&state->cmac, buffer, size);
+        break;
+    default:
+        pAssert(FALSE);
+        break;
+    }
+    return written;
+}
+
+static TPM_RC
+SMAC_STATES_Unmarshal(SMAC_STATES *state, BYTE **buffer, INT32 *size, TPM_ALG_ID selector)
+{
+    TPM_RC rc = TPM_RC_SUCCESS;
+    NV_HEADER hdr;
+
+    if (rc == TPM_RC_SUCCESS) {
+        rc = NV_HEADER_Unmarshal(&hdr, buffer, size,
+                                 SMAC_STATES_VERSION,
+                                 SMAC_STATES_MAGIC);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        switch (selector) {
+        case TPM_ALG_CMAC:
+            rc = tpmCmacState_Unmarshal(&state->cmac, buffer, size);
+            break;
+        default:
+            rc = TPM_RC_BAD_PARAMETER;
+            break;
+        }
+    }
+    return rc;
+}
+
+#define SMAC_STATE_MAGIC 0x336e28b9
+#define SMAC_STATE_VERSION 1
+
+static UINT16
+SMAC_STATE_Marshal(SMAC_STATE *smac, BYTE **buffer, INT32 *size)
+{
+    TPM_ALG_ID selector;
+    UINT16 written = 0;
+
+    written += NV_HEADER_Marshal(buffer, size,
+                                 SMAC_STATE_VERSION,
+                                 SMAC_STATE_MAGIC, 1);
+    written += SMAC_METHODS_Marshal(&smac->smacMethods, buffer, size, &selector);
+    written += SMAC_STATES_Marshal(&smac->state, buffer, size, selector);
+
+    return written;
+}
+
+static TPM_RC
+SMAC_STATE_Unmarshal(SMAC_STATE *smac, BYTE **buffer, INT32 *size)
+{
+    TPM_RC rc = TPM_RC_SUCCESS;
+    TPM_ALG_ID selector;
+    NV_HEADER hdr;
+
+    if (rc == TPM_RC_SUCCESS) {
+        rc = NV_HEADER_Unmarshal(&hdr, buffer, size,
+                                 SMAC_STATE_VERSION,
+                                 SMAC_STATE_MAGIC);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        rc = SMAC_METHODS_Unmarshal(&smac->smacMethods, buffer, size, &selector);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        rc = SMAC_STATES_Unmarshal(&smac->state, buffer, size, selector);
+    }
+    return rc;
+}
+
 #define ANY_HASH_STATE_MAGIC 0x349d494b
 #define ANY_HASH_STATE_VERSION 2
 
 static UINT16
 ANY_HASH_STATE_Marshal(ANY_HASH_STATE *data, BYTE **buffer, INT32 *size,
-                       UINT16 hashAlg)
+                       UINT16 hashAlg, HASH_STATE_TYPE type)
 {
     UINT16 written;
     BLOCK_SKIP_INIT;
@@ -2130,6 +2422,11 @@ ANY_HASH_STATE_Marshal(ANY_HASH_STATE *data, BYTE **buffer, INT32 *size,
                                 ANY_HASH_STATE_MAGIC, 1);
 
     switch (hashAlg) {
+    case 0:
+        if (type == HASH_STATE_SMAC) {
+            written += SMAC_STATE_Marshal(&data->smac, buffer, size);
+        }
+        break;
 #if ALG_SHA1
     case ALG_SHA1_VALUE:
         written += tpmHashStateSHA1_Marshal(&data->Sha1, buffer, size);
@@ -2168,7 +2465,7 @@ ANY_HASH_STATE_Marshal(ANY_HASH_STATE *data, BYTE **buffer, INT32 *size,
 
 static UINT16
 ANY_HASH_STATE_Unmarshal(ANY_HASH_STATE *data, BYTE **buffer, INT32 *size,
-                         UINT16 hashAlg)
+                         UINT16 hashAlg, HASH_STATE_TYPE type)
 {
     UINT16 rc = TPM_RC_SUCCESS;
     NV_HEADER hdr;
@@ -2179,29 +2476,36 @@ ANY_HASH_STATE_Unmarshal(ANY_HASH_STATE *data, BYTE **buffer, INT32 *size,
                                  ANY_HASH_STATE_MAGIC);
     }
 
-    switch (hashAlg) {
+    if (rc == TPM_RC_SUCCESS) {
+        switch (hashAlg) {
+        case 0:
+            if (rc == TPM_RC_SUCCESS && type == HASH_STATE_SMAC) {
+                rc = SMAC_STATE_Unmarshal(&data->smac, buffer, size);
+            }
+            break;
 #if ALG_SHA1
-    case ALG_SHA1_VALUE:
-        rc = tpmHashStateSHA1_Unmarshal(&data->Sha1, buffer, size);
-        break;
+        case ALG_SHA1_VALUE:
+            rc = tpmHashStateSHA1_Unmarshal(&data->Sha1, buffer, size);
+            break;
 #endif
 #if ALG_SHA256
-    case ALG_SHA256_VALUE:
-        rc = tpmHashStateSHA256_Unmarshal(&data->Sha256, buffer, size);
-        break;
+        case ALG_SHA256_VALUE:
+            rc = tpmHashStateSHA256_Unmarshal(&data->Sha256, buffer, size);
+            break;
 #endif
 #if ALG_SHA384
-    case ALG_SHA384_VALUE:
-        rc = tpmHashStateSHA512_Unmarshal(&data->Sha384, buffer, size,
-                                          ALG_SHA384_VALUE);
-        break;
+        case ALG_SHA384_VALUE:
+            rc = tpmHashStateSHA512_Unmarshal(&data->Sha384, buffer, size,
+                                              ALG_SHA384_VALUE);
+            break;
 #endif
 #if ALG_SHA512
-    case ALG_SHA512_VALUE:
-        rc = tpmHashStateSHA512_Unmarshal(&data->Sha512, buffer, size,
-                                          ALG_SHA512_VALUE);
-        break;
+        case ALG_SHA512_VALUE:
+            rc = tpmHashStateSHA512_Unmarshal(&data->Sha512, buffer, size,
+                                              ALG_SHA512_VALUE);
+            break;
 #endif
+        }
     }
 
     /* version 2 starts having indicator for next versions that we can skip;
@@ -2218,22 +2522,32 @@ skip_future_versions:
 }
 
 #define HASH_STATE_MAGIC 0x562878a2
-#define HASH_STATE_VERSION 2
+#define HASH_STATE_VERSION 3
 
 static UINT16
 HASH_STATE_Marshal(HASH_STATE *data, BYTE **buffer, INT32 *size)
 {
     UINT16 written;
     BLOCK_SKIP_INIT;
+    UINT16 version = 2;
+    UINT16 min_version = 1;
+
+    if (data->type == HASH_STATE_SMAC) {
+        /* SMAC is only supported starting in v3 */
+        assert(data->hashAlg == 0);
+        version = 3;
+        min_version = 3;
+    }
 
     written = NV_HEADER_Marshal(buffer, size,
-                                HASH_STATE_VERSION,
-                                HASH_STATE_MAGIC, 1);
+                                version,
+                                HASH_STATE_MAGIC, min_version);
 
     written += HASH_STATE_TYPE_Marshal(&data->type, buffer, size);
     written += TPM_ALG_ID_Marshal(&data->hashAlg, buffer, size);
     /* def does not need to be written */
-    written += ANY_HASH_STATE_Marshal(&data->state, buffer, size, data->hashAlg);
+    written += ANY_HASH_STATE_Marshal(&data->state, buffer, size,
+                                      data->hashAlg, data->type);
 
     written += BLOCK_SKIP_WRITE_PUSH(TRUE, buffer, size);
     /* future versions append below this line */
@@ -2260,7 +2574,47 @@ HASH_STATE_Unmarshal(HASH_STATE *data, BYTE **buffer, INT32 *size)
         rc = HASH_STATE_TYPE_Unmarshal(&data->type, buffer, size);
     }
     if (rc == TPM_RC_SUCCESS) {
+        if (data->type == HASH_STATE_SMAC && hdr.version <= 2) {
+            TPMLIB_LogTPM2Error("HASH_STATE_Unmarshal: Unsupported HASH_STATE_SMAC "
+                                "for version %u; must be at least '3'. Adjusting.\n",
+                                hdr.version);
+            /* assuming uninitialized variable in older libtpms wrote this */
+            data->type = HASH_STATE_EMPTY;
+        }
+    }
+    if (rc == TPM_RC_SUCCESS) {
         rc  = TPM_ALG_ID_Unmarshal(&data->hashAlg, buffer, size);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        if (data->type != HASH_STATE_SMAC && data->hashAlg != 0 &&
+            !CryptHashIsValidAlg(data->hashAlg, TRUE)) {
+            TPMLIB_LogTPM2Error("HASH_STATE_Unmarshal: Invalid hashAlg 0x%02x\n",
+                                data->hashAlg);
+            /*
+             * State blobs from ~v0.6 may contain undefined values for hashAlg
+             * likely due to OBJECTs not having been cleared. Normalize hashAlg.
+             */
+            data->hashAlg = 0;
+        }
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        if ((data->type == HASH_STATE_HASH || data->type == HASH_STATE_HMAC) &&
+            data->hashAlg == 0) {
+            /*
+             * A hash or HMAC state requires a valid hashAlg (or TPM_ALG_NULL),
+             * otherwise CryptDigestUpdate() and HashEnd() would call the NULL
+             * function pointers of NULL_Def. Such a state cannot have been in
+             * use; treat it as empty, like other undefined data in ~v0.6 blobs.
+             */
+            data->type = HASH_STATE_EMPTY;
+        }
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        if (data->type == HASH_STATE_SMAC && data->hashAlg != 0) {
+            TPMLIB_LogTPM2Error("HASH_STATE_Unmarshal: HASH_STATE_SMAC requires "
+                                "hashAlg 0, got 0x%02x\n", data->hashAlg);
+            rc = TPM_RC_BAD_PARAMETER;
+        }
     }
     if (rc == TPM_RC_SUCCESS) {
         data->def = CryptGetHashDef(data->hashAlg);
@@ -2271,7 +2625,8 @@ HASH_STATE_Unmarshal(HASH_STATE *data, BYTE **buffer, INT32 *size)
         }
     }
     if (rc == TPM_RC_SUCCESS) {
-        rc = ANY_HASH_STATE_Unmarshal(&data->state, buffer, size, data->hashAlg);
+        rc = ANY_HASH_STATE_Unmarshal(&data->state, buffer, size,
+                                      data->hashAlg, data->type);
     }
 
     /* version 2 starts having indicator for next versions that we can skip;
@@ -2707,6 +3062,9 @@ ANY_OBJECT_Unmarshal(OBJECT *data, BYTE **buffer, INT32 *size, BOOL verbose)
             rc = HASH_OBJECT_Unmarshal((HASH_OBJECT *)data, buffer, size);
         else
             rc = OBJECT_Unmarshal(data, buffer, size);
+
+        if (rc != TPM_RC_SUCCESS)
+            memset(data, 0, sizeof(*data));
     }
 
     /* version 2 starts having indicator for next versions that we can skip;
@@ -2837,6 +3195,13 @@ SESSION_Unmarshal(SESSION *data, BYTE **buffer, INT32 *size)
     }
     if (rc == TPM_RC_SUCCESS) {
         rc = UINT16_Unmarshal(&data->authHashAlg, buffer, size);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        if (!CryptHashIsValidAlg(data->authHashAlg, FALSE)) {
+            TPMLIB_LogTPM2Error("SESSION: Invalid authHashAlg 0x%x\n",
+                                data->authHashAlg);
+            rc = TPM_RC_BAD_PARAMETER;
+        }
     }
     if (rc == TPM_RC_SUCCESS) {
         rc = UINT8_Unmarshal(&data->commandLocality, buffer, size);
@@ -3571,6 +3936,13 @@ skip_accumulate_self_heal_timer_1:
     if (rc == TPM_RC_SUCCESS) {
         rc = UINT32_Unmarshal(&s_evictNvEnd, buffer, size); /* line 984 */
     }
+    /* s_evictNvEnd is the end of the evict/user NV area and must be inside NV */
+    if (rc == TPM_RC_SUCCESS &&
+        (s_evictNvEnd < NV_USER_DYNAMIC || s_evictNvEnd > NV_MEMORY_SIZE)) {
+        TPMLIB_LogTPM2Error("Volatile state: s_evictNvEnd %u is out of range\n",
+                            s_evictNvEnd);
+        rc = TPM_RC_BAD_PARAMETER;
+    }
 
     if (rc == TPM_RC_SUCCESS) {
         rc = UINT16_Unmarshal(&array_size, buffer, size);
@@ -3688,6 +4060,27 @@ skip_pcr:
     /* s_freeSessionSlots: */
     if (rc == TPM_RC_SUCCESS) {
         rc = UINT32_Unmarshal((UINT32 *)&s_freeSessionSlots, buffer, size);
+    }
+    /* s_freeSessionSlots must be consistent with the occupied session slots */
+    if (rc == TPM_RC_SUCCESS) {
+        int occupied = 0;
+
+        for (i = 0; i < ARRAY_SIZE(s_sessions); i++) {
+            if (s_sessions[i].occupied)
+                occupied++;
+        }
+        if (s_freeSessionSlots != MAX_LOADED_SESSIONS - occupied) {
+            TPMLIB_LogTPM2Error("Volatile state: Bad value for "
+                                "s_freeSessionSlots; expected %d, got %d - adjusting\n",
+                                MAX_LOADED_SESSIONS - occupied,
+                                s_freeSessionSlots);
+            /*
+             * swtpm's test case test_tpm2_ctrlchannel2 has a bad
+             * value for s_freeSessionSlots -- not sure where it comes from.
+             * Adjust the s_freeSessionSlots here.
+             */
+            s_freeSessionSlots = MAX_LOADED_SESSIONS - occupied;
+        }
     }
 #else
 # error Unsupport #define value(s)
@@ -4101,6 +4494,7 @@ PACompileConstants_Unmarshal(BYTE **buffer, INT32 *size)
         TPMLIB_LogTPM2Error("PA_COMPILE_CONSTANTS v%d has non-matching number of "
                             "elements; found %u, expected %u\n",
                             hdr.version, array_size, exp_array_size);
+        rc = TPM_RC_BAD_PARAMETER;
     }
 
     for (i = 0; rc == TPM_RC_SUCCESS && i < exp_array_size; i++)
@@ -4126,7 +4520,8 @@ skip_future_versions:
 
 static UINT16
 PERSISTENT_DATA_PPList_Marshal(PERSISTENT_DATA *data, BYTE **buffer, INT32 *size,
-                               UINT16 blob_version, UINT32 commandCount)
+                               UINT16 blob_version,
+                               UINT32 commandCount, UINT32 commandArraySize)
 {
     UINT8 ppList[(110 + 7) / 8];
     UINT16 array_size;
@@ -4146,7 +4541,8 @@ PERSISTENT_DATA_PPList_Marshal(PERSISTENT_DATA *data, BYTE **buffer, INT32 *size
         ptr = ppList;
     } else {
         /* write the array as it is */
-        array_size = sizeof(data->ppList);
+        array_size = commandArraySize;
+        assert(array_size <= sizeof(data->ppList));
         ptr = data->ppList;
     }
     written = UINT16_Marshal(&array_size, buffer, size);
@@ -4166,6 +4562,9 @@ PERSISTENT_DATA_PPList_Unmarshal(PERSISTENT_DATA *data, BYTE **buffer, INT32 *si
 
     if (rc == TPM_RC_SUCCESS) {
         rc = UINT16_Unmarshal(&array_size, buffer, size);
+        /* check array_size for a reasonable maximum that should never be reached */
+        if (rc == TPM_RC_SUCCESS && array_size > 1024)
+            rc = TPM_RC_SIZE;
     }
     if (rc == TPM_RC_SUCCESS) {
 #ifndef VBOX
@@ -4182,8 +4581,11 @@ PERSISTENT_DATA_PPList_Unmarshal(PERSISTENT_DATA *data, BYTE **buffer, INT32 *si
                 rc = ConvertFromCompressedBitArray(buf, array_size,
                                                    data->ppList, sizeof(data->ppList));
             } else {
+                /* later versions of libtpms may write bigger arrays - truncate them */
+                if (array_size > sizeof(data->ppList))
+                    array_size = sizeof(data->ppList);
+
                 memset(data->ppList, 0, sizeof(data->ppList));
-                assert(array_size <= sizeof(data->ppList));
                 memcpy(data->ppList, buf, array_size);
             }
         }
@@ -4197,7 +4599,8 @@ PERSISTENT_DATA_PPList_Unmarshal(PERSISTENT_DATA *data, BYTE **buffer, INT32 *si
 
 static UINT16
 PERSISTENT_DATA_AuditCommands_Marshal(PERSISTENT_DATA *data, BYTE **buffer, INT32 *size,
-                                      UINT16 blob_version, UINT32 commandCount)
+                                      UINT16 blob_version,
+                                      UINT32 commandCount, UINT32 commandArraySize)
 {
     UINT8 auditCommands[(110 + 1 + 7) / 8];
     UINT16 array_size;
@@ -4218,7 +4621,8 @@ PERSISTENT_DATA_AuditCommands_Marshal(PERSISTENT_DATA *data, BYTE **buffer, INT3
         ptr = auditCommands;
     } else {
         /* write the array as it is */
-        array_size = sizeof(data->auditCommands);
+        array_size = commandArraySize;
+        assert(array_size <= sizeof(data->auditCommands));
         ptr = data->auditCommands;
     }
     written = UINT16_Marshal(&array_size, buffer, size);
@@ -4238,6 +4642,9 @@ PERSISTENT_DATA_AuditCommands_Unmarshal(PERSISTENT_DATA *data, BYTE **buffer, IN
 
     if (rc == TPM_RC_SUCCESS) {
         rc = UINT16_Unmarshal(&array_size, buffer, size);
+        /* check array_size for a reasonable maximum that should never be reached */
+        if (rc == TPM_RC_SUCCESS && array_size > 1024)
+            rc = TPM_RC_SIZE;
     }
     if (rc == TPM_RC_SUCCESS) {
 #ifndef VBOX
@@ -4254,8 +4661,11 @@ PERSISTENT_DATA_AuditCommands_Unmarshal(PERSISTENT_DATA *data, BYTE **buffer, IN
                 rc = ConvertFromCompressedBitArray(buf, array_size,
                                                    data->auditCommands, sizeof(data->auditCommands));
             } else {
+                /* later versions of libtpms may write bigger arrays - truncate them */
+                if (array_size > sizeof(data->auditCommands))
+                    array_size = sizeof(data->auditCommands);
+
                 memset(data->auditCommands, 0, sizeof(data->auditCommands));
-                assert(array_size <= sizeof(data->auditCommands));
                 memcpy(data->auditCommands, buf, array_size);
             }
         }
@@ -4275,6 +4685,7 @@ PERSISTENT_DATA_Marshal(PERSISTENT_DATA *data, BYTE **buffer, INT32 *size,
                         struct RuntimeProfile *RuntimeProfile)
 {
     UINT32 commandCount = RuntimeCommandsCountEnabled(&RuntimeProfile->RuntimeCommands);
+    UINT32 commandArraySize = RuntimeCommandsGetArraySize(&RuntimeProfile->RuntimeCommands);
     UINT16 written;
     UINT8 clocksize;
     BOOL has_block;
@@ -4335,7 +4746,8 @@ PERSISTENT_DATA_Marshal(PERSISTENT_DATA *data, BYTE **buffer, INT32 *size,
 
     written += TPML_PCR_SELECTION_Marshal(&data->pcrAllocated, buffer, size);
 
-    written += PERSISTENT_DATA_PPList_Marshal(data, buffer, size, blob_version, commandCount);
+    written += PERSISTENT_DATA_PPList_Marshal(data, buffer, size, blob_version,
+                                              commandCount, commandArraySize);
     written += UINT32_Marshal(&data->failedTries, buffer, size);
     written += UINT32_Marshal(&data->maxTries, buffer, size);
     written += UINT32_Marshal(&data->recoveryTime, buffer, size);
@@ -4343,7 +4755,8 @@ PERSISTENT_DATA_Marshal(PERSISTENT_DATA *data, BYTE **buffer, INT32 *size,
     written += BOOL_Marshal(&data->lockOutAuthEnabled, buffer, size);
     written += UINT16_Marshal(&data->orderlyState, buffer, size);
 
-    written += PERSISTENT_DATA_AuditCommands_Marshal(data, buffer, size, blob_version, commandCount);
+    written += PERSISTENT_DATA_AuditCommands_Marshal(data, buffer, size, blob_version,
+                                                     commandCount, commandArraySize);
     written += TPM_ALG_ID_Marshal(&data->auditHashAlg, buffer, size);
     written += UINT64_Marshal(&data->auditCounter, buffer, size);
     written += UINT32_Marshal(&data->algorithmSet, buffer, size);
@@ -4405,10 +4818,19 @@ PERSISTENT_DATA_Unmarshal(PERSISTENT_DATA *data, BYTE **buffer, INT32 *size)
         rc = TPM_ALG_ID_Unmarshal(&data->ownerAlg, buffer, size);
     }
     if (rc == TPM_RC_SUCCESS) {
+        rc = HierarchyPolicyAlg_Check(data->ownerAlg, "PERSISTENT_DATA ownerAlg");
+    }
+    if (rc == TPM_RC_SUCCESS) {
         rc = TPM_ALG_ID_Unmarshal(&data->endorsementAlg, buffer, size);
     }
     if (rc == TPM_RC_SUCCESS) {
+        rc = HierarchyPolicyAlg_Check(data->endorsementAlg, "PERSISTENT_DATA endorsementAlg");
+    }
+    if (rc == TPM_RC_SUCCESS) {
         rc = TPM_ALG_ID_Unmarshal(&data->lockoutAlg, buffer, size);
+    }
+    if (rc == TPM_RC_SUCCESS) {
+        rc = HierarchyPolicyAlg_Check(data->lockoutAlg, "PERSISTENT_DATA lockoutAlg");
     }
     if (rc == TPM_RC_SUCCESS) {
         rc = TPM2B_DIGEST_Unmarshal(&data->ownerPolicy, buffer, size);
@@ -4508,6 +4930,13 @@ skip_num_policy_pcr_group:
         rc = TPM_ALG_ID_Unmarshal(&data->auditHashAlg, buffer, size);
     }
     if (rc == TPM_RC_SUCCESS) {
+        if (!CryptHashIsValidAlg(data->auditHashAlg, FALSE)) {
+            TPMLIB_LogTPM2Error("PERSISTENT_DATA: Invalid auditHashAlg 0x%x\n",
+                                data->auditHashAlg);
+            rc = TPM_RC_BAD_PARAMETER;
+        }
+    }
+    if (rc == TPM_RC_SUCCESS) {
         rc = UINT64_Unmarshal(&data->auditCounter, buffer, size);
     }
     if (rc == TPM_RC_SUCCESS) {
@@ -4603,7 +5032,7 @@ INDEX_ORDERLY_RAM_Marshal(void *array, size_t array_size,
 {
     UINT16 written;
     NV_RAM_HEADER nrh, *nrhp;
-    UINT16 offset = 0;
+    size_t offset = 0;
     UINT16 datasize;
     UINT32 sourceside_size = array_size;
     BLOCK_SKIP_INIT;
@@ -4687,7 +5116,7 @@ INDEX_ORDERLY_RAM_Unmarshal(void *array, size_t array_size,
     TPM_RC rc = TPM_RC_SUCCESS;
     NV_HEADER hdr;
     NV_RAM_HEADER nrh, *nrhp;
-    UINT16 offset = 0;
+    size_t offset = 0;
     UINT16 datasize = 0;
     UINT32 sourceside_size;
 
@@ -4788,7 +5217,7 @@ skip_future_versions:
 
 exit_size:
     TPMLIB_LogTPM2Error("INDEX_ORDERLY_RAM:"
-                        "Insufficient space to write to offset %u;"
+                        "Insufficient space to write to offset %zu;"
                         "Source had %u bytes, we have %zu bytes.\n",
                         offset, sourceside_size, array_size);
     return TPM_RC_SIZE;
@@ -5059,12 +5488,10 @@ USER_NVRAM_Unmarshal(BYTE **buffer, INT32 *size)
                 break;
             case TPM_HT_PERSISTENT:
                 if (rc == TPM_RC_SUCCESS &&
-                    o + offset + sizeof(TPM_HANDLE) + sizeof(obj) >
-                      array_size) {
-                    o += offset + sizeof(TPM_HANDLE) + sizeof(obj);
+                    o + offset + sizeof(TPM_HANDLE) > array_size) {
+                    o += offset + sizeof(TPM_HANDLE);
                     goto exit_size;
                 }
-
                 if (rc == TPM_RC_SUCCESS) {
                     BYTE objBuffer[MAX_MARSHALLED_OBJECT_SIZE];
                     UINT32 marshalledObjectSize;
@@ -5074,9 +5501,18 @@ USER_NVRAM_Unmarshal(BYTE **buffer, INT32 *size)
 
                     memset(&obj, 0, sizeof(obj));
                     rc = ANY_OBJECT_Unmarshal(&obj, buffer, size, true);
-                    pAssert(rc == TPM_RC_SUCCESS);
+                    if (rc != TPM_RC_SUCCESS) {
+                        TPMLIB_LogTPM2Error("USER_NVRAM: Failed to unmarshal ANY_OBJECT: 0x%08x\n",
+                                            rc);
+                        return rc;
+                    }
                     // convert the OBJECT into a buffer to copy into NVRAM
                     marshalledObjectSize = NvObjectToBuffer(&obj, objBuffer, sizeof(objBuffer));
+
+                    if (o + offset + marshalledObjectSize > array_size) {
+                        o += offset + marshalledObjectSize;
+                        goto exit_size;
+                    }
                     NvWrite(entryRef + o + offset, marshalledObjectSize, objBuffer);
                     offset += marshalledObjectSize;
 

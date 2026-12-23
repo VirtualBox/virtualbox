@@ -896,6 +896,13 @@ TPM_RESULT TPM_PCRInfoShort_CreateFromBuffer(TPM_PCR_INFO_SHORT **tpm_pcr_info_s
     if ((rc == 0) && !done) {
 	rc = TPM_PCRInfoShort_LoadFromBuffer(*tpm_pcr_info_short, tpm_sized_buffer);
     }
+    if (rc != 0) {
+	if (*tpm_pcr_info_short != NULL) {
+	     TPM_PCRInfoShort_Delete(*tpm_pcr_info_short);
+	     free(*tpm_pcr_info_short);
+	     *tpm_pcr_info_short = NULL;
+	}
+    }
     return rc;
 }
 
@@ -1333,6 +1340,13 @@ TPM_RESULT TPM_PCRInfo_CreateFromBuffer(TPM_PCR_INFO **tpm_pcr_info,
     }
     if ((rc == 0) && !done) {
 	rc = TPM_PCRInfo_LoadFromBuffer(*tpm_pcr_info, tpm_sized_buffer);
+    }
+    if (rc != 0) {
+	if (*tpm_pcr_info != NULL) {
+	    TPM_PCRInfo_Delete(*tpm_pcr_info);
+	    free(*tpm_pcr_info);
+	    *tpm_pcr_info = NULL;
+	}
     }
     return rc;
 }
@@ -1823,6 +1837,13 @@ TPM_RESULT TPM_PCRInfoLong_CreateFromBuffer(TPM_PCR_INFO_LONG **tpm_pcr_info_lon
     /* deserialize the input stream */
     if ((rc == 0) && !done) {
 	rc = TPM_PCRInfoLong_LoadFromBuffer(*tpm_pcr_info_long, tpm_sized_buffer);
+    }
+    if (rc != 0) {
+	if (*tpm_pcr_info_long != NULL) {
+	     TPM_PCRInfoLong_Delete(*tpm_pcr_info_long);
+	     free(*tpm_pcr_info_long);
+	     *tpm_pcr_info_long = NULL;
+	}
     }
     return rc;
 }
@@ -3628,8 +3649,8 @@ TPM_RESULT TPM_Process_PcrReset(tpm_state_t *tpm_state,
     uint16_t			sizeOfSelect = 0;	/* from pcrSelection input parameter */
 
     /* output parameters */
-    uint16_t		outParamStart;	/* starting point of outParam's */
-    uint16_t		outParamEnd;	/* ending point of outParam's */
+    uint32_t		outParamStart;	/* starting point of outParam's */
+    uint32_t		outParamEnd;	/* ending point of outParam's */
     TPM_DIGEST		outParamDigest;
 
     printf("TPM_Process_PcrReset: Ordinal Entry\n");

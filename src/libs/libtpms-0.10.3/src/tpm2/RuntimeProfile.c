@@ -298,9 +298,9 @@ RuntimeProfileDedupStrItems(char *input)
         while (true) {
             dup = strstr(ncomma + 1, pos);
             if (dup) {
-                /* ensure 'dup' is a prefix of 'pos' with either ',' or '\0' before it */
-                if (((dup[-1] == ',' || dup[-1] == 0) && dup[slen] == exp) ||
-                     (dup[slen] == 0) /* last item in list */) {
+                /* ensure 'dup' is a whole token: valid left boundary AND right boundary */
+                if ((dup[-1] == ',' || dup[-1] == 0) &&
+                    (dup[slen] == exp || dup[slen] == 0)) {
                     memmove(pos, comma + 1, strlen(comma + 1) + 1);
                     /* keep pos as-is */
                     found = true;
@@ -349,13 +349,13 @@ RuntimeProfileGetFromJSON(const char  *json,
     }
 
     *value = strndup(&json[match[1].rm_so], match[1].rm_eo - match[1].rm_so);
-    if (removeDuplicates)
-        RuntimeProfileDedupStrItems(*value);
-
     if (*value == NULL) {
 	retVal= TPM_RC_MEMORY;
 	goto exit;
     }
+    if (removeDuplicates)
+        RuntimeProfileDedupStrItems(*value);
+
     retVal = TPM_RC_SUCCESS;
 
 exit:
@@ -564,6 +564,9 @@ GetParametersFromJSON(const char    *jsonProfile,
 	return TPM_RC_SUCCESS;
     }
 
+    if (strlen(jsonProfile) > MAX_PROFILE_SIZE)
+        return TPM_RC_SIZE;
+
     retVal = RuntimeProfileCheckJSON(jsonProfile);
     if (retVal != TPM_RC_SUCCESS)
 	return retVal;
@@ -685,7 +688,13 @@ RuntimeProfileFormat(char          **json,
     n = asprintf(&nret, "%s}", ret);
     free(ret);
     if (n < 0)
-       return TPM_RC_MEMORY;
+        return TPM_RC_MEMORY;
+
+    if (strlen(nret) > MAX_PROFILE_SIZE) {
+        /* profile string exceeds maximum string length */
+        free(nret);
+        return TPM_RC_SIZE;
+    }
 
     *json = nret;
 

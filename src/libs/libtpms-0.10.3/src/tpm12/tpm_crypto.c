@@ -2088,7 +2088,9 @@ TPM_RESULT TPM_Sha1Context_Load(void **context,
     size_t 	i;
     SHA_CTX 	*sha_ctx = NULL;	/* initialize to silence hopefully bogus gcc 4.4.4
 					   warning */
-    TPM_BOOL	contextPresent;		/* is there a context to be loaded */
+    TPM_BOOL	contextPresent = FALSE;	/* is there a context to be loaded */
+
+    *context = NULL;
 
     printf(" TPM_Sha1Context_Load: OpenSSL\n");
     /* TPM_Sha1Context_Store() stored a flag to indicate whether a context should be stored */
@@ -2141,6 +2143,20 @@ TPM_RESULT TPM_Sha1Context_Load(void **context,
     /* load num */
     if ((rc== 0) && contextPresent) {
 	rc = TPM_Load32(&(sha_ctx->num), stream, stream_size);
+    }
+    /* 'num' is the number of bytes buffered in sha_ctx->data and is used by
+       OpenSSL as the write offset in SHA1_Update()/SHA1_Final(); it must be
+       less than the block size, else a later update walks off the context. */
+    if ((rc== 0) && contextPresent) {
+	if (sha_ctx->num >= SHA_CBLOCK) {
+	    printf("TPM_Sha1Context_Load: Error, num %u out of range\n",
+		   sha_ctx->num);
+	    rc = TPM_BAD_PARAMETER;
+	}
+    }
+    if ((rc != 0) && contextPresent && (*context != NULL)) {
+	free(*context);
+	*context = NULL;
     }
     return rc;
 }
@@ -2413,6 +2429,11 @@ TPM_RESULT TPM_SymmetricKeyData_Encrypt(unsigned char **encrypt_data,   /* outpu
     if (rc == 0) {
         /* calculate the pad length and padded data length */
         pad_length = TPM_DES_BLOCK_SIZE - (decrypt_length % TPM_DES_BLOCK_SIZE);
+        if ((uint64_t)decrypt_length + pad_length > UINT32_MAX) {
+            rc = TPM_SIZE;
+        }
+    }
+    if (rc == 0) {
         *encrypt_length = decrypt_length + pad_length;
         printf("  TPM_SymmetricKeyData_Encrypt: Padded length %u pad length %u\n",
                *encrypt_length, pad_length);
@@ -2812,6 +2833,11 @@ TPM_RESULT TPM_SymmetricKeyData_Encrypt(unsigned char **encrypt_data,   /* outpu
     if (rc == 0) {
         /* calculate the pad length and padded data length */
         pad_length = TPM_AES_BLOCK_SIZE - (decrypt_length % TPM_AES_BLOCK_SIZE);
+        if ((uint64_t)decrypt_length + pad_length > UINT32_MAX) {
+            rc = TPM_SIZE;
+        }
+    }
+    if (rc == 0) {
         *encrypt_length = decrypt_length + pad_length;
         printf("  TPM_SymmetricKeyData_Encrypt: Padded length %u pad length %u\n",
                *encrypt_length, pad_length);
@@ -2868,9 +2894,12 @@ TPM_RESULT TPM_SymmetricKeyData_Decrypt(unsigned char **decrypt_data,   /* outpu
 	(TPM_SYMMETRIC_KEY_DATA *)tpm_symmetric_key_token;
     
     printf(" TPM_SymmetricKeyData_Decrypt: Length %u\n", encrypt_length);
-    /* sanity check encrypted length */
+    /* sanity check encrypted length; CBC requires a whole number of blocks,
+       otherwise AES_cbc_encrypt() reads past the end of the input buffer. A zero length must be
+       rejected here, since TPM_Malloc() treats it as a fatal error. */
     if (rc == 0) {
-        if (encrypt_length < TPM_AES_BLOCK_SIZE) {
+        if ((encrypt_length < TPM_AES_BLOCK_SIZE) ||
+            ((encrypt_length % TPM_AES_BLOCK_SIZE) != 0)) {
             printf("TPM_SymmetricKeyData_Decrypt: Error, bad length\n");
             rc = TPM_DECRYPT_ERROR;
         }

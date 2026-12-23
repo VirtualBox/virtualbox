@@ -203,7 +203,15 @@ TPM_RESULT TPM_MsaComposite_Load(TPM_MSA_COMPOSITE *tpm_msa_composite,
 	    rc = TPM_INVALID_STRUCTURE;
 	}
     }
-    /* FIXME add MSAlist limit */
+    if (rc == 0) {
+        /* no stream is bigger than TPM_BUFFER_MAX */
+        if (tpm_msa_composite->MSAlist > TPM_BUFFER_MAX / TPM_DIGEST_SIZE ||
+            tpm_msa_composite->MSAlist * TPM_DIGEST_SIZE > *stream_size) {
+	    printf("TPM_MsaComposite_Load: Error, MSAlist with %u elements is too big\n",
+	           tpm_msa_composite->MSAlist);
+	    rc = TPM_INVALID_STRUCTURE;
+        }
+    }
     /* allocate memory for the migAuthDigest array */
     if (rc == 0) {
 	rc = TPM_Malloc((unsigned char **)&(tpm_msa_composite->migAuthDigest),
@@ -1522,7 +1530,8 @@ TPM_RESULT TPM_Process_ConvertMigrationBlob(tpm_state_t *tpm_state,
     }
     /* the random input parameter must be the same length as the decrypted data */
     if (returnCode == TPM_SUCCESS) {
-	if (d1DecryptLength != random.size) {
+	if ((d1DecryptLength == 0) ||
+	    (d1DecryptLength != random.size)) {
 	    printf("TPM_Process_ConvertMigrationBlob: Error "
 		   "decrypt data length %u random size %u\n",
 		   d1DecryptLength, random.size);
@@ -4047,7 +4056,8 @@ TPM_RESULT TPM_Process_CMK_ConvertMigration(tpm_state_t *tpm_state,
     }
     /* the random input parameter must be the same length as the decrypted data */
     if (returnCode == TPM_SUCCESS) {
-	if (d1DecryptLength != random.size) {
+	if ((d1DecryptLength == 0) ||
+	    (d1DecryptLength != random.size)) {
 	    printf("TPM_Process_CMK_ConvertMigration: Error "
 		   "decrypt data length %u random size %u\n",
 		   d1DecryptLength, random.size);

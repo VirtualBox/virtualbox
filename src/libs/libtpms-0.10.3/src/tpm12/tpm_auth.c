@@ -409,9 +409,13 @@ TPM_RESULT TPM_Authdata_GetState(TPM_DA_STATE *state,
 	    /* how many failures over the threshold.  The -1 makes threshold_diff 0 based, so the
 	       first waitTime is 1 sec.	 */
 	    threshold_diff = tpm_state->tpm_stclear_data.authFailCount - TPM_LOCKOUT_THRESHOLD - 1;
-	    /* Wait time depends on how far over threshold, wait 1 sec and double each time.  Ignore
-	       shift overflow, since the previous timeout 0x80000000 sec is 68 years. */
-	    waitTime = 0x01 << threshold_diff;
+	    /* Wait time depends on how far over threshold, wait 1 sec and double each time.  The
+	       wait time is limited to 0x80000000 sec (68 years), since a shift by 32 or more bits
+	       is undefined and would otherwise wrap around to a short wait time. */
+	    if (threshold_diff > 31) {
+		threshold_diff = 31;
+	    }
+	    waitTime = 1U << threshold_diff;
 	    /* how far along is timeout. */
 	    if (currentTime >= tpm_state->tpm_stclear_data.authFailTime) {
 		timeDiff = currentTime - tpm_state->tpm_stclear_data.authFailTime;

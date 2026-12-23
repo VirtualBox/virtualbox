@@ -1146,7 +1146,7 @@ static TPM_RESULT TPM_PKCS1_PaddingType1Add(unsigned char *output,	/* to */
     /* sanity check the length, this should never fail */
     printf("   TPM_PKCS1_PaddingType1Add:\n");
     if (rc == 0) {
-	if ((inputLength + 11) > outputLength) {
+	if (((uint64_t)inputLength + 11) > outputLength) {
             printf("TPM_PKCS1_PaddingType1Add: Error, input %u too big for output %u\n",
                    inputLength, outputLength);
 	    rc = TPM_DECRYPT_ERROR;
@@ -1234,7 +1234,13 @@ static TPM_RESULT TPM_PKCS1_PaddingType1Check(uint32_t *padLength,
 	    break;
 	}
     }
-    /* check for 0x00 byte */
+    /* check for 0x00 byte; the 0xff loop above may have consumed the entire input */
+    if (rc == 0) {
+	if (*padLength >= inputLength) {
+	    printf("TPM_PKCS1_PaddingType1Check: Error, missing 0x00 byte\n");
+	    rc = TPM_ENCRYPT_ERROR;
+	}
+    }
     if (rc == 0) {
 	if (input[*padLength] != 0x00) {
 	    printf("TPM_PKCS1_PaddingType1Check: Error, byte %u %02x not 0x00\n",
@@ -1293,7 +1299,7 @@ static TPM_RESULT TPM_PKCS1_PaddingType2Add(unsigned char *encodedMessage,    	/
     /* 1. If the length of the message M is greater than emLen - 10 octets, output "message too
        long" and stop. */
     if (rc == 0) {
-	if ((messageLength + 11) > encodedMessageLength) {
+	if (((uint64_t)messageLength + 11) > encodedMessageLength) {
 	    printf("TPM_PKCS1_PaddingType2Add: Error, message length too big for padded length\n");
 	    rc = TPM_ENCRYPT_ERROR;
 	}
@@ -2229,6 +2235,11 @@ TPM_RESULT TPM_SymmetricKeyData_Encrypt(unsigned char **encrypt_data,   /* outpu
     if (rc == 0) {
         /* calculate the PKCS#7 / RFC2630 pad length and padded data length */
         pad_length = TPM_AES_BLOCK_SIZE - (decrypt_length % TPM_AES_BLOCK_SIZE);
+        if ((uint64_t)decrypt_length + pad_length > UINT32_MAX) {
+            rc = TPM_SIZE;
+        }
+    }
+    if (rc == 0) {
         *encrypt_length = decrypt_length + pad_length;
         printf("  TPM_SymmetricKeyData_Encrypt: Padded length %u pad length %u\n",
                *encrypt_length, pad_length);
@@ -2323,9 +2334,11 @@ TPM_RESULT TPM_SymmetricKeyData_Decrypt(unsigned char **decrypt_data,   /* outpu
     printf(" TPM_SymmetricKeyData_Decrypt: Length %u\n", encrypt_length);
     cx = NULL;    /* freed @1 */
 
-    /* sanity check encrypted length */
+    /* sanity check encrypted length; CBC requires a whole number of blocks. A zero length must
+       be rejected here, since TPM_Malloc() treats it as a fatal error. */
     if (rc == 0) {
-        if (encrypt_length < TPM_AES_BLOCK_SIZE) {
+        if ((encrypt_length < TPM_AES_BLOCK_SIZE) ||
+            ((encrypt_length % TPM_AES_BLOCK_SIZE) != 0)) {
             printf("TPM_SymmetricKeyData_Decrypt: Error, bad length\n");
             rc = TPM_DECRYPT_ERROR;
         }

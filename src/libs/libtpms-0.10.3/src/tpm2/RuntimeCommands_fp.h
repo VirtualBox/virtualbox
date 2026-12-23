@@ -52,7 +52,7 @@
 #define NUM_ENTRIES_COMMAND_PROPERTIES  (CcToIdx(TPM_CC_LAST) + 1)
 
 struct RuntimeCommands {
-    unsigned char enabledCommands[(IdxToCc(NUM_ENTRIES_COMMAND_PROPERTIES) + 7) / 8];
+    unsigned char enabledCommandsByIdx[BITS_TO_BYTES(TPM_CC_LAST - TPM_CC_FIRST + 1)];
     char *commandsProfile;
 };
 
@@ -79,6 +79,9 @@ BOOL
 RuntimeCommandsCheckEnabled(struct RuntimeCommands *RuntimeCommands,
 			    TPM_CC		    cc      // IN: the command code to check
 			    );
+
+size_t
+RuntimeCommandsGetArraySize(struct RuntimeCommands *RuntimeCommands);
 
 LIB_EXPORT UINT32
 RuntimeCommandsCountEnabled(struct RuntimeCommands *RuntimeCommands);

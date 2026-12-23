@@ -159,7 +159,7 @@ UINT16
 Array_Marshal(BYTE *sourceBuffer, UINT16 sourceSize, BYTE **buffer, INT32 *size)
 {
     if (buffer != NULL) {
-	if ((size == NULL) || (*size >= sourceSize)) {
+	if ((size == NULL) || (*size >= 0 && (UINT32)*size >= sourceSize)) {
 	    memcpy(*buffer, sourceBuffer, sourceSize);
 
 	    *buffer += sourceSize;

@@ -2082,7 +2082,7 @@ TPM_RESULT TPM_RSA_padding_add_PKCS1_OAEP(unsigned char *em, uint32_t emLen,
     /* NOTE Not done, pHash is input directly */
     /* 2. If ||M|| > emLen-2hLen-1 then output "message too long" and stop. */
     if (rc == 0) {
-	if (emLen < ((2 * TPM_DIGEST_SIZE) + 1 + fLen)) {
+	if (emLen < (((uint64_t)2 * TPM_DIGEST_SIZE) + 1 + fLen)) {
 	    printf("TPM_RSA_padding_add_PKCS1_OAEP: Error, "
 		   "message length %u too large for encoded length %u\n", fLen, emLen);
 	    rc = TPM_ENCRYPT_ERROR;
