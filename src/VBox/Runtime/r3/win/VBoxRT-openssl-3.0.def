@@ -1,4 +1,4 @@
-; $Id: VBoxRT-openssl-3.0.def 114976 2026-08-10 18:17:03Z aleksey.ilyushin@oracle.com $
+; $Id: VBoxRT-openssl-3.0.def 115448 2026-12-23 19:35:23Z aleksey.ilyushin@oracle.com $
 ;; @file
 ; IPRT - Windows OpenSSL exports we use outside VBoxRT (keep them few!).
 ;
@@ -245,6 +245,7 @@
     BN_mask_bits
     BN_rshift
     BN_mod_inverse
+    CRYPTO_memcmp
     RSA_size
     RSA_set0_key
     RSA_get0_factors
