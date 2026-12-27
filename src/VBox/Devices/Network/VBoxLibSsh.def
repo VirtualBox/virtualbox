@@ -42,12 +42,16 @@ EXPORTS
     ssh_finalize
     ssh_free
     ssh_get_error
+    ssh_get_server_publickey
     ssh_init
+    ssh_key_cmp
     ssh_key_free
+    ssh_key_type_from_name
     ssh_new
     ssh_options_set
     ssh_pki_import_privkey_base64
     ssh_pki_import_privkey_file
+    ssh_pki_import_pubkey_base64
     ssh_remove_channel_callbacks
     ssh_select
     ssh_set_channel_callbacks
