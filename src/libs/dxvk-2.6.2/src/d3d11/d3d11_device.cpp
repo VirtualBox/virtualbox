@@ -1977,6 +1977,13 @@ namespace dxvk {
     enabled.vk13.shaderDemoteToHelperInvocation                   = supported.vk13.shaderDemoteToHelperInvocation;
 #endif
 
+    // Required in order to zero-initialize workgroup memory
+#ifndef VBOX
+    enabled.vk13.shaderZeroInitializeWorkgroupMemory              = VK_TRUE;
+#else
+    enabled.vk13.shaderZeroInitializeWorkgroupMemory              = supported.vk13.shaderZeroInitializeWorkgroupMemory;
+#endif
+
     enabled.extCustomBorderColor.customBorderColors               = supported.extCustomBorderColor.customBorderColorWithoutFormat;
     enabled.extCustomBorderColor.customBorderColorWithoutFormat   = supported.extCustomBorderColor.customBorderColorWithoutFormat;
 

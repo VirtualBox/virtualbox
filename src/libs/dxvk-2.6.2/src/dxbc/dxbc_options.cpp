@@ -33,7 +33,14 @@ namespace dxvk {
     }
     
     invariantPosition        = options.invariantPosition;
+#ifndef VBOX
     zeroInitWorkgroupMemory  = options.zeroInitWorkgroupMemory;
+#else
+    /* Always clear thread-group shared memory, like the private variables:
+       with an initializer if the device supports it, otherwise explicitly. */
+    supportsZeroInitWorkgroupMemory = devFeatures.vk13.shaderZeroInitializeWorkgroupMemory;
+    zeroInitWorkgroupMemory  = !supportsZeroInitWorkgroupMemory;
+#endif
     forceVolatileTgsmAccess  = options.forceVolatileTgsmAccess;
     forceComputeUavBarriers  = options.forceComputeUavBarriers;
     disableMsaa              = options.disableMsaa;

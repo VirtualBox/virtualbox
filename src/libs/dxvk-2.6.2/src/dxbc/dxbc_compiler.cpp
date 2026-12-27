@@ -7751,8 +7751,24 @@ namespace dxvk {
 
 
   uint32_t DxbcCompiler::emitNewVariable(const DxbcRegisterInfo& info) {
-    const uint32_t ptrTypeId = this->getPointerTypeId(info);
-    return m_module.newVar(ptrTypeId, info.sclass);
+    const uint32_t ptrTypeId = getPointerTypeId(info);
+
+    uint32_t initializer = 0u;
+
+#ifndef VBOX
+    if (info.sclass == spv::StorageClassPrivate
+     || info.sclass == spv::StorageClassWorkgroup)
+#else
+    /* Workgroup variables can only have an initializer if the device supports
+       shaderZeroInitializeWorkgroupMemory, otherwise emitInitWorkgroupMemory()
+       clears them (DxbcOptions::zeroInitWorkgroupMemory). */
+    if (info.sclass == spv::StorageClassPrivate
+     || (info.sclass == spv::StorageClassWorkgroup
+      && m_moduleInfo.options.supportsZeroInitWorkgroupMemory))
+#endif
+      initializer = m_module.constNull(getArrayTypeId(info.type));
+
+    return m_module.newVarInit(ptrTypeId, info.sclass, initializer);
   }
   
   
