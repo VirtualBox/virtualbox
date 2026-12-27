@@ -366,16 +366,17 @@ static void ndp_send_ra(Slirp *slirp)
                                         / sizeof(struct in6_addr)
                                       : 0;
 
-    // TODO move this to where it's supposed to be
-    LogRel(("ip6_icmp: MTU is too small to hold RDNSS options! Behavior may be unexpected.\n"));
-
     if (cNameservers == 0 || !paNameservers)
     {
         paNameservers = &slirp->vnameserver_addr6;
         cNameservers = 1;
     }
-    else
-        cNameservers = MIN(cNameservers, MIN(cNameserversMaxByOpt, cNameserversMaxByPkt));
+    else if (cNameservers > MIN(cNameserversMaxByOpt, cNameserversMaxByPkt))
+    {
+        LogRelMax(8, ("ip6_icmp: MTU is too small to hold all RDNSS options, advertising %zu of %zu IPv6 name servers\n",
+                      MIN(cNameserversMaxByOpt, cNameserversMaxByPkt), cNameservers));
+        cNameservers = MIN(cNameserversMaxByOpt, cNameserversMaxByPkt);
+    }
 
     if (cNameservers > 0) {
         size_t cbThisOpt = cbRdnssHdr + cNameservers * sizeof(struct in6_addr);

@@ -177,18 +177,23 @@ static void dhcpv6_info_request(Slirp *slirp, struct sockaddr_in6 *srcsas,
         *resp++ = OPTION_DNS_SERVERS >> 8; /* option-code high byte */
         *resp++ = OPTION_DNS_SERVERS; /* option-code low byte */
 #ifdef VBOX
-        *resp++ = 0; /* option-len high byte */
         if (slirp->cIPv6RealNameservers == 0)
         {
+            *resp++ = 0; /* option-len high byte */
             *resp++ = 16; /* option-len low byte */
             memcpy(resp, &slirp->vnameserver_addr6, 16);
             resp += 16;
         }
         else
         {
-            *resp++ = 16 * slirp->cIPv6RealNameservers; /* option-len low byte */
-            memcpy(resp, slirp->aIPv6RealNameservers, 16 * slirp->cIPv6RealNameservers);
-            resp += 16 * slirp->cIPv6RealNameservers;
+            /* Only send as many of the host's name servers as fit into the
+               reply (the check above makes sure that at least one does). */
+            size_t const cbRoom = (size_t)((uint8_t *)m->m_data + slirp->if_mtu - (resp + 2));
+            size_t const cbServers = MIN(slirp->cIPv6RealNameservers, cbRoom / 16) * 16;
+            *resp++ = (uint8_t)(cbServers >> 8); /* option-len high byte */
+            *resp++ = (uint8_t)cbServers; /* option-len low byte */
+            memcpy(resp, slirp->aIPv6RealNameservers, cbServers);
+            resp += cbServers;
         }
 #else
         *resp++ = 0; /* option-len high byte */
@@ -221,7 +226,11 @@ static void dhcpv6_info_request(Slirp *slirp, struct sockaddr_in6 *srcsas,
     }
 
     sa6.sin6_addr = slirp->vhost_addr6;
+#ifdef VBOX /* udp6_output() takes the port in network byte order */
+    sa6.sin6_port = htons(DHCPV6_SERVER_PORT);
+#else
     sa6.sin6_port = DHCPV6_SERVER_PORT;
+#endif
     da6.sin6_addr = srcsas->sin6_addr;
     da6.sin6_port = srcsas->sin6_port;
     m->m_data += sizeof(struct ip6) + sizeof(struct udphdr);
