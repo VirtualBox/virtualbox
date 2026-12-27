@@ -30,19 +30,22 @@ ArgumentEncodingContext::ArgumentEncodingContext(CommandQueue &queue, WMT::Devic
   dummy_sampler_info_.max_anisotroy = 1;
   dummy_sampler_info_.lod_average = false;
   dummy_sampler_ = device.newSamplerState(dummy_sampler_info_);
-  dummy_cbuffer_host_ = wsi::aligned_malloc(65536, DXMT_PAGE_SIZE);
   dummy_cbuffer_info_.length = 65536;
-  dummy_cbuffer_info_.memory.set(dummy_cbuffer_host_);
+  /* allocated by Metal: newBufferWithBytesNoCopy wants memory aligned to the
+     page size, which is bigger than DXMT_PAGE_SIZE on Apple silicon */
+  dummy_cbuffer_info_.memory.set(nullptr);
   dummy_cbuffer_info_.options = WMTResourceOptionCPUCacheModeWriteCombined | WMTResourceStorageModeShared |
                                 WMTResourceHazardTrackingModeUntracked;
   dummy_cbuffer_ = device.newBuffer(dummy_cbuffer_info_);
   std::memset(dummy_cbuffer_info_.memory.get(), 0, 65536);
-  cpu_buffer_ = malloc(kEncodingContextCPUHeapSize);
+  cpu_buffer_main_ = malloc(kEncodingContextCPUHeapSize);
+  cpu_buffer_ = cpu_buffer_main_;
+  cpu_buffer_size_ = kEncodingContextCPUHeapSize;
+  cpu_buffer_offset_ = 0;
 };
 
 ArgumentEncodingContext::~ArgumentEncodingContext() {
-  free(cpu_buffer_);
-  wsi::aligned_free(dummy_cbuffer_host_);
+  free(cpu_buffer_main_);
 };
 
 template void ArgumentEncodingContext::encodeVertexBuffers<PipelineKind::Ordinary>(uint32_t slot_mask, uint64_t argument_buffer_offset);
@@ -679,9 +682,25 @@ ArgumentEncodingContext::currentFrameStatistics() {
 
 void
 ArgumentEncodingContext::$$setEncodingContext(uint64_t seq_id, uint64_t frame_id) {
+  /* nothing of the previous chunk is used anymore */
+  cpu_buffer_overflow_.clear();
+  cpu_buffer_ = cpu_buffer_main_;
+  cpu_buffer_size_ = kEncodingContextCPUHeapSize;
   cpu_buffer_offset_ = 0;
   seq_id_ = seq_id;
   frame_id_ = frame_id;
+}
+
+void *
+ArgumentEncodingContext::allocate_cpu_heap_overflow(size_t size) {
+  /* The current block is full: continue in a new one that is big enough for
+     this allocation.  Its start is suitably aligned, like the main block. */
+  size_t block_size = std::max(kEncodingContextCPUHeapSize, size);
+  cpu_buffer_overflow_.emplace_back(new uint8_t[block_size]);
+  cpu_buffer_ = cpu_buffer_overflow_.back().get();
+  cpu_buffer_size_ = block_size;
+  cpu_buffer_offset_ = size;
+  return cpu_buffer_;
 }
 
 constexpr unsigned kEncoderOptimizerThreshold = 64;

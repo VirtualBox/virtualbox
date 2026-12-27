@@ -586,10 +586,9 @@ public:
   allocate_cpu_heap(size_t size, size_t alignment) {
     std::size_t adjustment = align_forward_adjustment((void *)cpu_buffer_offset_, alignment);
     auto aligned = cpu_buffer_offset_ + adjustment;
+    if (unlikely(aligned > cpu_buffer_size_ || size > cpu_buffer_size_ - aligned))
+      return allocate_cpu_heap_overflow(size);
     cpu_buffer_offset_ = aligned + size;
-    if (cpu_buffer_offset_ >= kEncodingContextCPUHeapSize) {
-      ERR(cpu_buffer_offset_, " - cpu argument heap overflow, expect error.");
-    }
     return ptr_add(cpu_buffer_, aligned);
   }
 
@@ -685,7 +684,6 @@ private:
   WMT::Reference<WMT::SamplerState> dummy_sampler_;
   WMTSamplerInfo dummy_sampler_info_;
   WMT::Reference<WMT::Buffer> dummy_cbuffer_;
-  void *dummy_cbuffer_host_;
   WMTBufferInfo dummy_cbuffer_info_;
 
   EncoderData encoder_head = {EncoderType::Null, nullptr};
@@ -693,7 +691,15 @@ private:
   EncoderData *encoder_current = nullptr;
   unsigned encoder_count_ = 0;
 
+  void *allocate_cpu_heap_overflow(size_t size);
+
+  /* The CPU heap: the main block, and the blocks allocated when it is not
+     big enough for a chunk, which are freed when the next chunk begins */
+  void *cpu_buffer_main_;
+  std::vector<std::unique_ptr<uint8_t[]>> cpu_buffer_overflow_;
+  /* The block allocations currently come from */
   void *cpu_buffer_;
+  size_t cpu_buffer_size_;
   uint64_t cpu_buffer_offset_;
   uint64_t seq_id_;
   uint64_t frame_id_;
