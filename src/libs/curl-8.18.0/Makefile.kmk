@@ -48,7 +48,9 @@ VBox-libcurl_DEFS           = \
 	CURL_DISABLE_POP3 \
 	CURL_DISABLE_RTSP \
 	CURL_DISABLE_SMTP \
-	CURL_DISABLE_TELNET
+	CURL_DISABLE_TELNET \
+	CURL_DISABLE_TFTP \
+	CURL_DISABLE_WEBSOCKETS
 VBox-libcurl_CFLAGS.win    += -wd4826 # formdata.c(390) : warning C4826: Conversion from 'char *' to 'curl_off_t' is sign-extended. This may cause unexpected runtime behavior.
 VBox-libcurl_CFLAGS.win    += -wd4310 # warnless.c(189) : warning C4310: cast truncates constant value
 VBox-libcurl_CFLAGS.win    += -wd4311 # formdata.c(388): warning C4311: 'type cast': pointer truncation from 'void *' to 'long'
