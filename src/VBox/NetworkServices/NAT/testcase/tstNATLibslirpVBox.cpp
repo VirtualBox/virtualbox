@@ -36,6 +36,12 @@
 #endif
 
 #include <slirp/libslirp.h>
+#ifndef RT_OS_WINDOWS
+# include <sys/socket.h>
+# include <netinet/in.h>
+# include <poll.h>
+# include <unistd.h>
+#endif
 
 #include <iprt/asm.h>
 #include <iprt/cdefs.h>
@@ -57,6 +63,23 @@ typedef struct TSTNATOUTPUT
 } TSTNATOUTPUT;
 /** Pointer to a captured libslirp output frame. */
 typedef TSTNATOUTPUT *PTSTNATOUTPUT;
+
+/** Descriptors libslirp asks the testcase to poll. */
+typedef struct TSTNATPOLLSET
+{
+    struct pollfd aFds[32];
+    uint32_t      cFds;
+} TSTNATPOLLSET;
+/** Pointer to a poll descriptor set. */
+typedef TSTNATPOLLSET *PTSTNATPOLLSET;
+
+#ifdef RT_OS_WINDOWS
+# define TST_IS_VALID_SOCKET(a_hSocket) ((a_hSocket) != INVALID_SOCKET)
+# define TST_CLOSE_SOCKET(a_hSocket)    closesocket(a_hSocket)
+#else
+# define TST_IS_VALID_SOCKET(a_hSocket) ((a_hSocket) >= 0)
+# define TST_CLOSE_SOCKET(a_hSocket)    close(a_hSocket)
+#endif
 
 
 
@@ -147,6 +170,255 @@ static struct in6_addr *tstDupIn6Addr(const char *pszAddr)
 {
     struct in6_addr Addr = tstParseIPv6(pszAddr);
     return (struct in6_addr *)RTMemDup(&Addr, sizeof(Addr));
+}
+
+
+/** Socket registration is not needed, slirp_pollfds_fill_socket hands out the sockets to poll. */
+static DECLCALLBACK(void) tstRegisterPollSocket(slirp_os_socket hSocket, void *pvOpaque)
+{
+    RT_NOREF(hSocket, pvOpaque);
+}
+
+
+/** Socket unregistration is not needed either. */
+static DECLCALLBACK(void) tstUnregisterPollSocket(slirp_os_socket hSocket, void *pvOpaque)
+{
+    RT_NOREF(hSocket, pvOpaque);
+}
+
+
+/** Adds a descriptor requested by slirp_pollfds_fill_socket. */
+static DECLCALLBACK(int) tstAddPollSocket(slirp_os_socket hSocket, int fEvents, void *pvOpaque)
+{
+    PTSTNATPOLLSET pSet = (PTSTNATPOLLSET)pvOpaque;
+    if (pSet->cFds >= RT_ELEMENTS(pSet->aFds))
+        return -1;
+
+    struct pollfd *pFd = &pSet->aFds[pSet->cFds];
+    pFd->fd      = hSocket;
+    pFd->events  = 0;
+    pFd->revents = 0;
+#ifndef RT_OS_WINDOWS
+    if (fEvents & SLIRP_POLL_IN)
+        pFd->events |= POLLIN;
+    if (fEvents & SLIRP_POLL_OUT)
+        pFd->events |= POLLOUT;
+    if (fEvents & SLIRP_POLL_PRI)
+        pFd->events |= POLLPRI;
+#else
+    if (fEvents & SLIRP_POLL_IN)
+        pFd->events |= POLLRDNORM | POLLRDBAND;
+    if (fEvents & SLIRP_POLL_OUT)
+        pFd->events |= POLLWRNORM;
+    if (fEvents & SLIRP_POLL_PRI)
+        pFd->events |= POLLIN;
+#endif
+    return (int)pSet->cFds++;
+}
+
+
+/** Returns the events polled for a descriptor added by tstAddPollSocket. */
+static DECLCALLBACK(int) tstGetREvents(int idx, void *pvOpaque)
+{
+    PTSTNATPOLLSET pSet = (PTSTNATPOLLSET)pvOpaque;
+    if (idx < 0 || (uint32_t)idx >= pSet->cFds)
+        return 0;
+
+    short const fREvents = pSet->aFds[idx].revents;
+    int         fEvents  = 0;
+#ifndef RT_OS_WINDOWS
+    if (fREvents & POLLIN)
+        fEvents |= SLIRP_POLL_IN;
+    if (fREvents & POLLOUT)
+        fEvents |= SLIRP_POLL_OUT;
+    if (fREvents & POLLPRI)
+        fEvents |= SLIRP_POLL_PRI;
+#else
+    if (fREvents & (POLLRDNORM | POLLRDBAND))
+        fEvents |= SLIRP_POLL_IN;
+    if (fREvents & POLLWRNORM)
+        fEvents |= SLIRP_POLL_OUT;
+#endif
+    if (fREvents & POLLERR)
+        fEvents |= SLIRP_POLL_ERR;
+    if (fREvents & POLLHUP)
+        fEvents |= SLIRP_POLL_HUP;
+    return fEvents;
+}
+
+
+/**
+ * Checks whether the captured frame is a TCP SYN over IPv4 and returns the
+ * value of its MSS option.
+ *
+ * @returns true if it is a TCP SYN over IPv4, false if not.
+ * @param   pOutput     The captured frame.
+ * @param   puMss       Where to return the MSS option, 0 if there is none.
+ */
+static bool tstIsIPv4TcpSyn(PTSTNATOUTPUT pOutput, uint16_t *puMss)
+{
+    *puMss = 0;
+    if (pOutput->cbFrame < sizeof(RTNETETHERHDR) + RTNETIPV4_MIN_LEN + RTNETTCP_MIN_LEN)
+        return false;
+    PCRTNETETHERHDR pEth = (PCRTNETETHERHDR)&pOutput->abFrame[0];
+    if (RT_N2H_U16(pEth->EtherType) != RTNET_ETHERTYPE_IPV4)
+        return false;
+
+    PCRTNETIPV4  pIp     = (PCRTNETIPV4)(pEth + 1);
+    size_t const cbIpHdr = (size_t)pIp->ip_hl * 4;
+    if (   pIp->ip_p != RTNETIPV4_PROT_TCP
+        || cbIpHdr < RTNETIPV4_MIN_LEN
+        || sizeof(*pEth) + cbIpHdr + RTNETTCP_MIN_LEN > pOutput->cbFrame)
+        return false;
+
+    PCRTNETTCP   pTcp     = (PCRTNETTCP)((uint8_t const *)pIp + cbIpHdr);
+    size_t const cbTcpHdr = (size_t)pTcp->th_off * 4;
+    if (   !(pTcp->th_flags & RTNETTCP_F_SYN)
+        || cbTcpHdr < RTNETTCP_MIN_LEN
+        || sizeof(*pEth) + cbIpHdr + cbTcpHdr > pOutput->cbFrame)
+        return false;
+
+    /* Look for the MSS option (kind 2, length 4). */
+    uint8_t const *pbOpt = (uint8_t const *)pTcp + RTNETTCP_MIN_LEN;
+    size_t         cbOpt = cbTcpHdr - RTNETTCP_MIN_LEN;
+    while (cbOpt > 0 && pbOpt[0] != 0 /* end of option list */)
+    {
+        if (pbOpt[0] == 1 /* no-operation */)
+        {
+            pbOpt++;
+            cbOpt--;
+            continue;
+        }
+        if (cbOpt < 2 || pbOpt[1] < 2 || pbOpt[1] > cbOpt)
+            break;
+        if (pbOpt[0] == 2 && pbOpt[1] == 4)
+        {
+            *puMss = RT_MAKE_U16(pbOpt[3], pbOpt[2]);
+            break;
+        }
+        cbOpt -= pbOpt[1];
+        pbOpt += pbOpt[1];
+    }
+    return true;
+}
+
+
+/**
+ * The MSS of TCP connections over IPv4 must follow the IPv4 MTU and MRU
+ * (SlirpMTU), not the IPv6 ones, which DrvNAT and VBoxNetNAT leave at their
+ * default.
+ */
+static void tstTcpMssIPv4(void)
+{
+    RTTestISub("Data path: TCP MSS over IPv4");
+
+    uint32_t const cbMtu = 1400;
+
+    SlirpConfig Cfg;
+    RT_ZERO(Cfg);
+    Cfg.version        = SLIRP_CONFIG_VERSION_MAX;
+    Cfg.in_enabled     = true;
+    Cfg.vnetwork       = tstParseIPv4("10.0.2.0");
+    Cfg.vnetmask       = tstParseIPv4("255.255.255.0");
+    Cfg.vhost          = tstParseIPv4("10.0.2.2");
+    Cfg.vdhcp_start    = tstParseIPv4("10.0.2.15");
+    Cfg.vnameserver    = tstParseIPv4("10.0.2.3");
+    Cfg.if_mtu         = cbMtu;
+    Cfg.if_mru         = cbMtu;
+    Cfg.fDisableIPv6RA = true;
+
+    SlirpCb Cb;
+    RT_ZERO(Cb);
+    Cb.send_packet            = tstSendPacket;
+    Cb.guest_error            = tstGuestError;
+    Cb.clock_get_ns           = tstClockGetNs;
+    Cb.timer_new              = tstTimerNew;
+    Cb.timer_free             = tstTimerFree;
+    Cb.timer_mod              = tstTimerMod;
+    Cb.register_poll_socket   = tstRegisterPollSocket;
+    Cb.unregister_poll_socket = tstUnregisterPollSocket;
+
+    TSTNATOUTPUT Output;
+    RT_ZERO(Output);
+    Slirp *pSlirp = slirp_new(&Cfg, &Cb, &Output);
+    RTTESTI_CHECK_RETV(pSlirp != NULL);
+
+    /*
+     * An ARP request from the guest, so that libslirp knows the guest's MAC
+     * address when it opens the connection to it.
+     */
+    uint8_t abArp[sizeof(RTNETETHERHDR) + sizeof(RTNETARPIPV4)];
+    RT_ZERO(abArp);
+    PRTNETETHERHDR pEth = (PRTNETETHERHDR)&abArp[0];
+    memset(&pEth->DstMac, 0xff, sizeof(pEth->DstMac));
+    pEth->SrcMac.au8[0] = 0x08;
+    pEth->SrcMac.au8[1] = 0x00;
+    pEth->SrcMac.au8[2] = 0x27;
+    pEth->SrcMac.au8[3] = 0x12;
+    pEth->SrcMac.au8[4] = 0x34;
+    pEth->SrcMac.au8[5] = 0x56;
+    pEth->EtherType = RT_H2N_U16(RTNET_ETHERTYPE_ARP);
+    PRTNETARPIPV4 pArp = (PRTNETARPIPV4)(pEth + 1);
+    pArp->Hdr.ar_htype = RT_H2N_U16(RTNET_ARP_ETHER);
+    pArp->Hdr.ar_ptype = RT_H2N_U16(RTNET_ETHERTYPE_IPV4);
+    pArp->Hdr.ar_hlen  = sizeof(RTMAC);
+    pArp->Hdr.ar_plen  = sizeof(RTNETADDRIPV4);
+    pArp->Hdr.ar_oper  = RT_H2N_U16(RTNET_ARPOP_REQUEST);
+    pArp->ar_sha       = pEth->SrcMac;
+    pArp->ar_spa.u     = Cfg.vdhcp_start.s_addr;
+    pArp->ar_tpa.u     = Cfg.vhost.s_addr;
+    slirp_input(pSlirp, abArp, sizeof(abArp));
+
+    /*
+     * Forward a free port on the host's loopback interface to the guest and
+     * connect to it.  libslirp accepts the connection and sends a SYN to the
+     * guest, with the MSS option.
+     */
+    struct sockaddr_in HostAddr;
+    RT_ZERO(HostAddr);
+    HostAddr.sin_family = AF_INET;
+    HostAddr.sin_addr   = tstParseIPv4("127.0.0.1");
+    socklen_t cbHostAddr = sizeof(HostAddr);
+    slirp_os_socket hSocket = socket(AF_INET, SOCK_STREAM, 0);
+    RTTESTI_CHECK(TST_IS_VALID_SOCKET(hSocket));
+    if (TST_IS_VALID_SOCKET(hSocket))
+    {
+        RTTESTI_CHECK(bind(hSocket, (struct sockaddr *)&HostAddr, sizeof(HostAddr)) == 0);
+        RTTESTI_CHECK(getsockname(hSocket, (struct sockaddr *)&HostAddr, &cbHostAddr) == 0);
+        TST_CLOSE_SOCKET(hSocket);
+    }
+    RTTESTI_CHECK(slirp_add_hostfwd(pSlirp, 0 /*is_udp*/, HostAddr.sin_addr, RT_N2H_U16(HostAddr.sin_port),
+                                    Cfg.vdhcp_start, 22) == 0);
+
+    hSocket = socket(AF_INET, SOCK_STREAM, 0);
+    RTTESTI_CHECK(TST_IS_VALID_SOCKET(hSocket));
+    if (TST_IS_VALID_SOCKET(hSocket))
+    {
+        RTTESTI_CHECK(connect(hSocket, (struct sockaddr *)&HostAddr, sizeof(HostAddr)) == 0);
+
+        RT_ZERO(Output);
+        uint16_t uMss = 0;
+        for (unsigned iPoll = 0; iPoll < 50 && !tstIsIPv4TcpSyn(&Output, &uMss); iPoll++)
+        {
+            TSTNATPOLLSET PollSet;
+            RT_ZERO(PollSet);
+            uint32_t cMsTimeout = 100;
+            slirp_pollfds_fill_socket(pSlirp, &cMsTimeout, tstAddPollSocket, &PollSet);
+#ifdef RT_OS_WINDOWS
+            int const cReady = WSAPoll(PollSet.aFds, PollSet.cFds, 100);
+#else
+            int const cReady = poll(PollSet.aFds, PollSet.cFds, 100);
+#endif
+            slirp_pollfds_poll(pSlirp, cReady < 0, tstGetREvents, &PollSet);
+        }
+        RTTESTI_CHECK_MSG(tstIsIPv4TcpSyn(&Output, &uMss), ("No TCP SYN sent to the guest"));
+        RTTESTI_CHECK_MSG(uMss == cbMtu - RTNETIPV4_MIN_LEN - RTNETTCP_MIN_LEN,
+                          ("MSS=%u, expected %u", uMss, cbMtu - RTNETIPV4_MIN_LEN - RTNETTCP_MIN_LEN));
+
+        TST_CLOSE_SOCKET(hSocket);
+    }
+
+    slirp_cleanup(pSlirp);
 }
 
 
@@ -305,6 +577,7 @@ int main(int argc, char **argv)
         return rc;
     RTTestBanner(hTest);
 
+    tstTcpMssIPv4();
     tstVBoxAbi();
 
     return RTTestSummaryAndDestroy(hTest);
