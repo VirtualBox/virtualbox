@@ -24,11 +24,10 @@
  *
  ***************************************************************************/
 
-/*                                                                         */
-/* JEM, 12/30/12, VMS now generates config.h, so only define wrappers for  */
-/*                getenv(), getpwuid() and provide is_vms_shell()          */
-/*                Also need upper case symbols for system services, and    */
-/*                OpenSSL, and some Kerberos image                         */
+/* JEM, 2012-12-30, VMS now generates config.h, so only define wrappers for */
+/*                  getenv(), getpwuid() and provide is_vms_shell()         */
+/*                  Also need upper case symbols for system services, and   */
+/*                  OpenSSL, and some Kerberos image                        */
 
 #ifdef __DECC
 #pragma message save
@@ -87,7 +86,7 @@ static char *vms_translate_path(const char *path)
   char *test_str;
 
   /* See if the result is in VMS format, if not, we are done */
-  /* Assume that this is a PATH, not just some data */
+  /* Assume that this is a PATH, not some data */
   test_str = strpbrk(path, ":[<^");
   if(!test_str) {
     return (char *)path;
@@ -166,7 +165,7 @@ static struct passwd *vms_getpwuid(uid_t uid)
     return my_passwd;
   }
 
-  /* If no changes needed just return it */
+  /* If no changes needed, return it */
   if(unix_path == my_passwd->pw_dir) {
     return my_passwd;
   }
@@ -244,9 +243,6 @@ static int CONF_modules_load_file(const char *filename,
 #define EVP_cleanup                 EVP_CLEANUP
 #define GENERAL_NAMES_free          GENERAL_NAMES_FREE
 #define i2d_X509_PUBKEY             I2D_X509_PUBKEY
-#define MD4_Final                   MD4_FINAL
-#define MD4_Init                    MD4_INIT
-#define MD4_Update                  MD4_UPDATE
 #define MD5_Final                   MD5_FINAL
 #define MD5_Init                    MD5_INIT
 #define MD5_Update                  MD5_UPDATE

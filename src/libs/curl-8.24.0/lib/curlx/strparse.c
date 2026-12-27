@@ -21,7 +21,7 @@
  * SPDX-License-Identifier: curl
  *
  ***************************************************************************/
-#include "strparse.h"
+#include "curlx/strparse.h"
 
 void curlx_str_init(struct Curl_str *out)
 {
@@ -29,20 +29,35 @@ void curlx_str_init(struct Curl_str *out)
   out->len = 0;
 }
 
+/* @unittest 3271 */
 void curlx_str_assign(struct Curl_str *out, const char *str, size_t len)
 {
   out->str = str;
   out->len = len;
 }
 
+/* remove bytes from the end of the string, never remove more bytes than what
+   the string holds! */
+void curlx_str_trim(struct Curl_str *out, size_t len)
+{
+  DEBUGASSERT(out);
+  DEBUGASSERT(out->len >= len);
+  out->len -= len;
+}
+
 /* Get a word until the first DELIM or end of string. At least one byte long.
-   return non-zero on error */
+   return non-zero on error. If 'max' is zero, it will always return error.
+   @unittest 1664 */
 int curlx_str_until(const char **linep, struct Curl_str *out,
                     const size_t max, char delim)
 {
-  const char *s = *linep;
+  const char *s;
   size_t len = 0;
-  DEBUGASSERT(linep && *linep && out && max && delim);
+  DEBUGASSERT(linep);
+  DEBUGASSERT(*linep);
+  DEBUGASSERT(out);
+  DEBUGASSERT(delim);
+  s = *linep;
 
   curlx_str_init(out);
   while(*s && (*s != delim)) {
@@ -60,7 +75,8 @@ int curlx_str_until(const char **linep, struct Curl_str *out,
 }
 
 /* Get a word until the first space or end of string. At least one byte long.
-   return non-zero on error */
+   return non-zero on error
+   @unittest 1664 */
 int curlx_str_word(const char **linep, struct Curl_str *out, const size_t max)
 {
   return curlx_str_until(linep, out, max, ' ');
@@ -90,7 +106,8 @@ int curlx_str_untilnl(const char **linep, struct Curl_str *out,
 }
 
 /* Get a "quoted" word. Escaped quotes are supported.
-   return non-zero on error */
+   return non-zero on error
+   @unittest 1664 */
 int curlx_str_quotedword(const char **linep, struct Curl_str *out,
                          const size_t max)
 {
@@ -121,7 +138,8 @@ int curlx_str_quotedword(const char **linep, struct Curl_str *out,
 }
 
 /* Advance over a single character.
-   return non-zero on error */
+   return non-zero on error
+   @unittest 1664 */
 int curlx_str_single(const char **linep, char byte)
 {
   DEBUGASSERT(linep && *linep);
@@ -132,7 +150,8 @@ int curlx_str_single(const char **linep, char byte)
 }
 
 /* Advance over a single space.
-   return non-zero on error */
+   return non-zero on error
+   @unittest 1664 */
 int curlx_str_singlespace(const char **linep)
 {
   return curlx_str_single(linep, ' ');
@@ -140,7 +159,7 @@ int curlx_str_singlespace(const char **linep)
 
 /* given an ASCII character and max ascii, return TRUE if valid */
 #define valid_digit(x, m) \
-  (((x) >= '0') && ((x) <= m) && curlx_hexasciitable[(x) - '0'])
+  (((x) >= '0') && ((x) <= (m)) && curlx_hexasciitable[(x) - '0'])
 
 /* We use 16 for the zero index (and the necessary bitwise AND in the loop)
    to be able to have a non-zero value there to make valid_digit() able to
@@ -172,18 +191,23 @@ static int str_num_base(const char **linep, curl_off_t *nump, curl_off_t max,
     /* special-case low max scenario because check needs to be different */
     do {
       int n = curlx_hexval(*p++);
-      num = num * base + n;
+      num = (num * base) + n;
       if(num > max)
         return STRE_OVERFLOW;
     } while(valid_digit(*p, m));
   }
   else {
-    do {
-      int n = curlx_hexval(*p++);
-      if(num > ((max - n) / base))
-        return STRE_OVERFLOW;
-      num = num * base + n;
-    } while(valid_digit(*p, m));
+    curl_off_t cutoff = (max - (base - 1)) / base;
+    while(valid_digit(*p, m)) {
+      if(num <= cutoff)
+        num = (num * base) + curlx_hexval(*p++);
+      else {
+        int n = curlx_hexval(*p++);
+        if(num > ((max - n) / base))
+          return STRE_OVERFLOW;
+        num = (num * base) + n;
+      }
+    }
   }
   *nump = num;
   *linep = p;
@@ -191,21 +215,24 @@ static int str_num_base(const char **linep, curl_off_t *nump, curl_off_t max,
 }
 
 /* Get an unsigned decimal number with no leading space or minus. Leading
-   zeroes are accepted. return non-zero on error */
+   zeroes are accepted. return non-zero on error
+   @unittest 1664 */
 int curlx_str_number(const char **linep, curl_off_t *nump, curl_off_t max)
 {
   return str_num_base(linep, nump, max, 10);
 }
 
 /* Get an unsigned hexadecimal number with no leading space or minus and no
-   "0x" support. Leading zeroes are accepted. return non-zero on error */
+   "0x" support. Leading zeroes are accepted. return non-zero on error
+   @unittest 1664 */
 int curlx_str_hex(const char **linep, curl_off_t *nump, curl_off_t max)
 {
   return str_num_base(linep, nump, max, 16);
 }
 
 /* Get an unsigned octal number with no leading space or minus and no "0"
-   prefix support. Leading zeroes are accepted. return non-zero on error */
+   prefix support. Leading zeroes are accepted. return non-zero on error
+   @unittest 1664 */
 int curlx_str_octal(const char **linep, curl_off_t *nump, curl_off_t max)
 {
   return str_num_base(linep, nump, max, 8);
@@ -222,7 +249,8 @@ int curlx_str_numblanks(const char **str, curl_off_t *num)
 }
 
 /* CR or LF
-   return non-zero on error */
+   return non-zero on error
+   @unittest 1664 */
 int curlx_str_newline(const char **linep)
 {
   DEBUGASSERT(linep && *linep);
@@ -236,10 +264,15 @@ int curlx_str_newline(const char **linep)
 #ifndef WITHOUT_LIBCURL
 /* case insensitive compare that the parsed string matches the given string.
    Returns non-zero on match. */
+int curlx_str_casecompare2(struct Curl_str *str,
+                           const char *check, size_t clen)
+{
+  return (str->len == clen) && curl_strnequal(str->str, check, clen);
+}
+
 int curlx_str_casecompare(struct Curl_str *str, const char *check)
 {
-  size_t clen = check ? strlen(check) : 0;
-  return ((str->len == clen) && curl_strnequal(str->str, check, clen));
+  return curlx_str_casecompare2(str, check, check ? strlen(check) : 0);
 }
 #endif
 
@@ -250,7 +283,7 @@ int curlx_str_cmp(struct Curl_str *str, const char *check)
     size_t clen = strlen(check);
     return ((str->len == clen) && !strncmp(str->str, check, clen));
   }
-  return !!(str->len);
+  return !!str->len;
 }
 
 /* Trim off 'num' number of bytes from the beginning (left side) of the
@@ -288,8 +321,10 @@ int curlx_str_cspn(const char **linep, struct Curl_str *out,
 /* remove ISBLANK()s from both ends of the string */
 void curlx_str_trimblanks(struct Curl_str *out)
 {
-  while(out->len && ISBLANK(*out->str))
-    curlx_str_nudge(out, 1);
+  while(out->len && ISBLANK(*out->str)) {
+    out->str++;
+    out->len--;
+  }
 
   /* trim trailing spaces and tabs */
   while(out->len && ISBLANK(out->str[out->len - 1]))

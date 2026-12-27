@@ -30,7 +30,9 @@
 struct Curl_header_store {
   struct Curl_llist_node node;
   char *name; /* points into 'buffer' */
-  char *value; /* points into 'buffer */
+  char *value; /* points into 'buffer' */
+  size_t nh_amount; /* cached amount for curl_easy_nextheader() */
+  size_t nh_index; /* cached index for curl_easy_nextheader() */
   int request; /* 0 is the first request, then 1.. 2.. */
   unsigned char type; /* CURLH_* defines */
   char buffer[1]; /* this is the raw header blob */
@@ -38,7 +40,7 @@ struct Curl_header_store {
 
 /*
  * Initialize header collecting for a transfer.
- * Will add a client writer that catches CLIENTWRITE_HEADER writes.
+ * Add a client writer that catches CLIENTWRITE_HEADER writes.
  */
 CURLcode Curl_headers_init(struct Curl_easy *data);
 
@@ -54,9 +56,10 @@ CURLcode Curl_headers_push(struct Curl_easy *data, const char *header,
 CURLcode Curl_headers_cleanup(struct Curl_easy *data);
 
 #else
-#define Curl_headers_init(x)       CURLE_OK
-#define Curl_headers_push(x,y,z,a) CURLE_OK
-#define Curl_headers_cleanup(x)    Curl_nop_stmt
+#define Curl_headers_init(x)          CURLE_OK
+#define Curl_headers_push(x, y, z, a) \
+  ((void)(x), (void)(y), (void)(z), (void)(a), CURLE_OK)
+#define Curl_headers_cleanup(x)       Curl_nop_stmt
 #endif
 
 #endif /* HEADER_CURL_HEADER_H */

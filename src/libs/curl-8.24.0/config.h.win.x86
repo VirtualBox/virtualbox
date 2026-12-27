@@ -42,7 +42,7 @@
 /* #undef CURL_HIDDEN_SYMBOLS */
 
 /* if zlib is available */
-#define HAVE_LIBZ 1
+#define CURL_HAVE_ZLIB 1
 /* if you have the zlib.h header file */
 #define HAVE_ZLIB_H 1
 /* End VBox specific */

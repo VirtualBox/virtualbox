@@ -79,7 +79,7 @@ struct curl_slist *Curl_slist_append_nodup(struct curl_slist *list,
  * curl_slist_append() appends a string to the linked list. It always returns
  * the address of the first record, so that you can use this function as an
  * initialization function as well as an append function. If you find this
- * bothersome, then simply create a separate _init function and call it
+ * bothersome, then create a separate _init function and call it
  * appropriately from within the program.
  */
 struct curl_slist *curl_slist_append(struct curl_slist *list, const char *data)
@@ -104,17 +104,18 @@ struct curl_slist *curl_slist_append(struct curl_slist *list, const char *data)
 struct curl_slist *Curl_slist_duplicate(struct curl_slist *inlist)
 {
   struct curl_slist *outlist = NULL;
-  struct curl_slist *tmp;
+  struct curl_slist **tail = &outlist;
 
   while(inlist) {
-    tmp = curl_slist_append(outlist, inlist->data);
+    struct curl_slist *tmp = curl_slist_append(NULL, inlist->data);
 
     if(!tmp) {
       curl_slist_free_all(outlist);
       return NULL;
     }
 
-    outlist = tmp;
+    *tail = tmp;
+    tail = &tmp->next;
     inlist = inlist->next;
   }
   return outlist;
@@ -132,7 +133,7 @@ void curl_slist_free_all(struct curl_slist *list)
   item = list;
   do {
     next = item->next;
-    Curl_safefree(item->data);
+    curlx_safefree(item->data);
     curlx_free(item);
     item = next;
   } while(next);

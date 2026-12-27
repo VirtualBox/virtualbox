@@ -39,10 +39,6 @@ struct curl_tlssessioninfo;
 typedef void     Curl_cft_destroy_this(struct Curl_cfilter *cf,
                                        struct Curl_easy *data);
 
-/* Callback to close the connection immediately. */
-typedef void     Curl_cft_close(struct Curl_cfilter *cf,
-                                struct Curl_easy *data);
-
 /* Callback to close the connection filter gracefully, non-blocking.
  * Implementations MUST NOT chain calls to cf->next.
  */
@@ -117,14 +113,16 @@ typedef CURLcode Curl_cft_conn_keep_alive(struct Curl_cfilter *cf,
  */
 /*      data event                            arg1       arg2     return */
 #define CF_CTRL_DATA_SETUP              4  /* 0          NULL     first fail */
-/* unused now                           5  */
+/* unused now                           5 */
 #define CF_CTRL_DATA_PAUSE              6  /* on/off     NULL     first fail */
 #define CF_CTRL_DATA_DONE               7  /* premature  NULL     ignored */
-#define CF_CTRL_DATA_DONE_SEND          8  /* 0          NULL     ignored */
+/* unused now                           8 */
 /* update conn info at connection and data */
 #define CF_CTRL_CONN_INFO_UPDATE (256 + 0) /* 0          NULL     ignored */
 #define CF_CTRL_FORGET_SOCKET    (256 + 1) /* 0          NULL     ignored */
 #define CF_CTRL_FLUSH            (256 + 2) /* 0          NULL     first fail */
+#define CF_CTRL_REPORT_STATS     (256 + 3) /* 0          NULL     ignored */
+#define CF_CTRL_MAINTENANCE      (256 + 4) /* 0          NULL     ignored */
 
 /**
  * Handle event/control for the filter.
@@ -145,7 +143,6 @@ typedef CURLcode Curl_cft_cntrl(struct Curl_cfilter *cf,
  *                   this gives the time the first bytes from the server
  *                   were received.
  *                   -1 if not determined yet.
- * - CF_QUERY_SOCKET: the socket used by the filter chain
  * - CF_QUERY_NEED_FLUSH: TRUE iff any of the filters have unsent data
  * - CF_QUERY_IP_INFO: res1 says if connection used IPv6, res2 is the
  *                   ip quadruple
@@ -160,17 +157,20 @@ typedef CURLcode Curl_cft_cntrl(struct Curl_cfilter *cf,
                         null-terminated string or NULL if none
                         selected/handshake not done. Implemented by filter
                         types CF_TYPE_SSL or CF_TYPE_IP_CONNECT.
+ * - CF_QUERY_REALLY_CONNECTED: implemented in socket filters to return
+ *                      if a reply from a server has really arrived. For
+ *                      non-UDP sockets this is TRUE when the socket became
+ *                      writable. For UDP sockets, this is TRUE when the
+ *                      first byte from the peer was received.
  */
 /*      query                             res1       res2     */
 #define CF_QUERY_MAX_CONCURRENT     1  /* number     -        */
 #define CF_QUERY_CONNECT_REPLY_MS   2  /* number     -        */
-#define CF_QUERY_SOCKET             3  /* -          curl_socket_t */
-#define CF_QUERY_TIMER_CONNECT      4  /* -          struct curltime */
-#define CF_QUERY_TIMER_APPCONNECT   5  /* -          struct curltime */
+/* unused 3 + 4 + 5 */
 #define CF_QUERY_STREAM_ERROR       6  /* error code - */
 #define CF_QUERY_NEED_FLUSH         7  /* TRUE/FALSE - */
 #define CF_QUERY_IP_INFO            8  /* TRUE/FALSE struct ip_quadruple */
-#define CF_QUERY_HTTP_VERSION       9  /* number (10/11/20/30)   -  */
+#define CF_QUERY_HTTP_VERSION       9  /* number (10/11/20/30)   - */
 /* pass in a `const struct Curl_sockaddr_ex **` as `pres2`. Gets set
  * to NULL when not connected. */
 #define CF_QUERY_REMOTE_ADDR       10  /* -          `Curl_sockaddr_ex *` */
@@ -179,6 +179,7 @@ typedef CURLcode Curl_cft_cntrl(struct Curl_cfilter *cf,
 #define CF_QUERY_SSL_CTX_INFO      13  /* -    struct curl_tlssessioninfo * */
 #define CF_QUERY_TRANSPORT         14  /* TRNSPRT_*  - * */
 #define CF_QUERY_ALPN_NEGOTIATED   15  /* -          const char * */
+#define CF_QUERY_REALLY_CONNECTED  16  /* TRUE/FALSE - */
 
 /**
  * Query the cfilter for properties. Filters ignorant of a query will
@@ -199,12 +200,22 @@ typedef CURLcode Curl_cft_query(struct Curl_cfilter *cf,
  * CF_TYPE_MULTIPLEX:  provides multiplexing of easy handles
  * CF_TYPE_PROXY       provides proxying
  * CF_TYPE_HTTP        implement a version of the HTTP protocol
+ * CF_TYPE_SETUP       filter is only needed for connection setup and
+ *                     can be removed once connected
+ * CF_TYPE_DNS         filter managing DNS resolve operations
+ * CF_TYPE_MAINTENANCE filter wants "maintenance" calls when transfers
+ *                     are blocked/ratelimited.
+ * CF_TYPE_SAFE_EOS    filter handles End-Of-Stream safely
  */
 #define CF_TYPE_IP_CONNECT  (1 << 0)
 #define CF_TYPE_SSL         (1 << 1)
 #define CF_TYPE_MULTIPLEX   (1 << 2)
 #define CF_TYPE_PROXY       (1 << 3)
 #define CF_TYPE_HTTP        (1 << 4)
+#define CF_TYPE_SETUP       (1 << 5)
+#define CF_TYPE_DNS         (1 << 6)
+#define CF_TYPE_MAINTENANCE (1 << 7)
+#define CF_TYPE_SAFE_EOS    (1 << 8)
 
 /* A connection filter type, e.g. specific implementation. */
 struct Curl_cftype {
@@ -213,7 +224,6 @@ struct Curl_cftype {
   int log_level;                           /* log level for such filters */
   Curl_cft_destroy_this *destroy;          /* destroy resources of this cf */
   Curl_cft_connect *do_connect;            /* establish connection */
-  Curl_cft_close *do_close;                /* close conn */
   Curl_cft_shutdown *do_shutdown;          /* shutdown conn */
   Curl_cft_adjust_pollset *adjust_pollset; /* adjust transfer poll set */
   Curl_cft_data_pending *has_data_pending; /* conn has data pending */
@@ -230,11 +240,25 @@ struct Curl_cfilter {
   const struct Curl_cftype *cft; /* the type providing implementation */
   struct Curl_cfilter *next;     /* next filter in chain */
   void *ctx;                     /* filter type specific settings */
-  struct connectdata *conn;      /* the connection this filter belongs to */
-  int sockindex;                 /* the index the filter is installed at */
+  struct Curl_cfchain *chain;   /* chain filter is part of or NULL */
   BIT(connected);                /* != 0 iff this filter is connected */
   BIT(shutdown);                 /* != 0 iff this filter has shut down */
 };
+
+/* A struct holding a filter chain and its properties */
+struct Curl_cfchain {
+  struct Curl_cfilter *cf;       /* first filter in chain */
+  struct connectdata *conn;      /* connectdata this chain belongs to */
+  struct Curl_cfchain *parent;  /* parent chain or NULL */
+  timediff_t shutdown_start_ms; /* when filter shutdown started */
+  timediff_t shutdown_timeout_ms; /* 0 means no timeout */
+  curl_socket_t sock;            /* main socket of this chain */
+  BIT(primary);                  /* primary chain of a connection */
+  BIT(ipv6);                     /* sock is using IPv6 */
+};
+
+#define CF_CONN(cf)             (cf)->chain->conn
+#define CF_IS_PRIMARY(cf)       (bool)(cf)->chain->primary
 
 /* Default implementations for the type functions, implementing nop. */
 void Curl_cf_def_destroy_this(struct Curl_cfilter *cf,
@@ -265,10 +289,12 @@ CURLcode Curl_cf_def_query(struct Curl_cfilter *cf,
                            int query, int *pres1, void *pres2);
 CURLcode Curl_cf_def_shutdown(struct Curl_cfilter *cf,
                               struct Curl_easy *data, bool *done);
+CURLcode Curl_cf_def_connect(struct Curl_cfilter *cf,
+                              struct Curl_easy *data, bool *done);
 
 /**
  * Create a new filter instance, unattached to the filter chain.
- * Use Curl_conn_cf_add() to add it to the chain.
+ * Use Curl_cfchain_add() to add it to a filter chain.
  * @param pcf  on success holds the created instance
  * @param cft   the filter type
  * @param ctx  the type specific context to use
@@ -277,22 +303,32 @@ CURLcode Curl_cf_create(struct Curl_cfilter **pcf,
                         const struct Curl_cftype *cft,
                         void *ctx);
 
-/**
- * Add a filter instance to the `sockindex` filter chain at connection
- * `conn`. The filter must not already be attached. It is inserted at
- * the start of the chain (top).
- */
-void Curl_conn_cf_add(struct Curl_easy *data,
-                      struct connectdata *conn,
-                      int sockindex,
+void Curl_conn_cf_insert_after(struct Curl_cfilter *cf_at,
+                               struct Curl_cfilter *cf_new);
+
+void Curl_cfchain_init(struct Curl_cfchain *chain,
+                       struct connectdata *conn,
+                       bool primary);
+
+void Curl_cfchain_init_child(struct Curl_cfchain *chain,
+                             struct Curl_cfchain *parent);
+
+void Curl_cfchain_cleanup(struct Curl_cfchain *chain,
+                          struct Curl_easy *data);
+
+void Curl_cfchain_reset(struct Curl_cfchain *chain,
+                        struct Curl_easy *data);
+
+/* Add the filter to the start of the chain */
+void Curl_cfchain_add(struct Curl_cfchain *chain,
                       struct Curl_cfilter *cf);
 
 /**
- * Insert a filter (chain) after `cf_at`.
- * `cf_new` must not already be attached.
+ * Move the filter chain after `cf_at`, emptying `chain`.
  */
-void Curl_conn_cf_insert_after(struct Curl_cfilter *cf_at,
-                               struct Curl_cfilter *cf_new);
+void Curl_cfchain_merge(struct Curl_cfchain *dest,
+                        struct Curl_cfchain *chain);
+
 
 /**
  * Extract filter `*pcf` from its connection filter chain.
@@ -308,17 +344,9 @@ bool Curl_conn_cf_discard(struct Curl_cfilter **pcf,
 void Curl_conn_cf_discard_chain(struct Curl_cfilter **pcf,
                                 struct Curl_easy *data);
 
-/**
- * Remove and destroy all filters at chain `sockindex` on connection `conn`.
- */
-void Curl_conn_cf_discard_all(struct Curl_easy *data,
-                              struct connectdata *conn,
-                              int sockindex);
-
 CURLcode Curl_conn_cf_connect(struct Curl_cfilter *cf,
                               struct Curl_easy *data,
                               bool *done);
-void Curl_conn_cf_close(struct Curl_cfilter *cf, struct Curl_easy *data);
 CURLcode Curl_conn_cf_send(struct Curl_cfilter *cf, struct Curl_easy *data,
                            const uint8_t *buf, size_t len, bool eos,
                            size_t *pnwritten);
@@ -329,144 +357,124 @@ CURLcode Curl_conn_cf_cntrl(struct Curl_cfilter *cf,
                             bool ignore_result,
                             int event, int arg1, void *arg2);
 
-/**
- * Get the socket used by the filter chain starting at `cf`.
- * Returns CURL_SOCKET_BAD if not available.
- */
-curl_socket_t Curl_conn_cf_get_socket(struct Curl_cfilter *cf,
-                                      struct Curl_easy *data);
-
 CURLcode Curl_conn_cf_get_ip_info(struct Curl_cfilter *cf,
                                   struct Curl_easy *data,
                                   bool *is_ipv6, struct ip_quadruple *ipquad);
 
-bool Curl_conn_cf_needs_flush(struct Curl_cfilter *cf,
-                              struct Curl_easy *data);
+bool Curl_conn_cf_is_ip_connected(struct Curl_cfilter *cf,
+                                  struct Curl_easy *data);
 
 unsigned char Curl_conn_cf_get_transport(struct Curl_cfilter *cf,
                                          struct Curl_easy *data);
 
+int Curl_socktype_for_transport(uint8_t transport);
+int Curl_protocol_for_transport(uint8_t transport);
+
 const char *Curl_conn_cf_get_alpn_negotiated(struct Curl_cfilter *cf,
                                              struct Curl_easy *data);
 
-#define CURL_CF_SSL_DEFAULT  -1
+#define CURL_CF_SSL_DEFAULT  (-1)
 #define CURL_CF_SSL_DISABLE  0
 #define CURL_CF_SSL_ENABLE   1
 
-/**
- * Bring the filter chain at `sockindex` for connection `data->conn` into
- * connected state. Which will set `*done` to TRUE.
- * This can be called on an already connected chain with no side effects.
- * When not `blocking`, calls may return without error and `*done != TRUE`,
- * while the individual filters negotiated the connection.
- */
-CURLcode Curl_conn_connect(struct Curl_easy *data, int sockindex,
-                           bool blocking, bool *done);
-
-/**
- * Check if a filter chain at `sockindex` for connection `conn` exists.
- */
-bool Curl_conn_is_setup(struct connectdata *conn, int sockindex);
-
-/**
- * Check if the filter chain at `sockindex` for connection `conn` is
- * completely connected.
- */
-bool Curl_conn_is_connected(struct connectdata *conn, int sockindex);
+/* Check if the first connection filter chain is completely connected. */
+bool Curl_conn_is_connected(struct connectdata *conn);
+/* Check if the filter chain is completely connected. */
+bool Curl_cfchain_is_connected(struct Curl_cfchain *chain);
 
 /**
  * Determine if we have reached the remote host on IP level, e.g.
  * have a TCP connection. This turns TRUE before a possible SSL
  * handshake has been started/done.
  */
-bool Curl_conn_is_ip_connected(struct Curl_easy *data, int sockindex);
+bool Curl_cfchain_is_ip_connected(struct Curl_cfchain *chain);
 
 /**
  * Determine if the connection is using SSL to the remote host
  * (or will be once connected). This will return FALSE, if SSL
  * is only used in proxying and not for the tunnel itself.
  */
-bool Curl_conn_is_ssl(struct connectdata *conn, int sockindex);
+bool Curl_conn_is_ssl(struct connectdata *conn);
+bool Curl_cfchain_is_ssl(struct Curl_cfchain *chain);
+
+/* Determine if the connection has one or more proxy filters.
+ * e.g. is tunneling on its primary chain. */
+bool Curl_conn_is_tunneling(struct connectdata *conn);
 
 /*
- * Fill `info` with information about the TLS instance securing
- * the connection when available, otherwise e.g. when
- * Curl_conn_is_ssl() is FALSE, return FALSE.
+ * Fill `info` with information about the TLS instance securing the connection
+ * when available, otherwise e.g. when Curl_conn_is_ssl() is FALSE, return
+ * FALSE. 'query' should be CF_QUERY_SSL_INFO or CF_QUERY_SSL_CTX_INFO.
  */
 bool Curl_conn_get_ssl_info(struct Curl_easy *data,
-                            struct connectdata *conn, int sockindex,
+                            struct connectdata *conn,
+                            int query,
                             struct curl_tlssessioninfo *info);
 
 CURLcode Curl_conn_get_ip_info(struct Curl_easy *data,
-                               struct connectdata *conn, int sockindex,
-                               bool *is_ipv6, struct ip_quadruple *ipquad);
+                               struct connectdata *conn,
+                               bool *is_ipv6,
+                               struct ip_quadruple *ipquad);
+
+/* Connection provides multiplexing on primary chain. */
+bool Curl_conn_is_multiplex(struct connectdata *conn);
+
+/* TRUE if any filters are of type CF_TYPE_MAINTENANCE */
+bool Curl_cfchain_wants_maintenance(struct Curl_cfchain *chain);
+
+/* Connection handles EOS safely, no over-read possible. */
+bool Curl_conn_has_safe_eos(struct connectdata *conn);
 
 /**
- * Connection provides multiplexing of easy handles at `socketindex`.
- */
-bool Curl_conn_is_multiplex(struct connectdata *conn, int sockindex);
-
-/**
- * Return the HTTP version used on the FIRSTSOCKET connection filters
+ * Return the HTTP version used on the primary connection filter chain
  * or 0 if unknown. Value otherwise is 09, 10, 11, etc.
  */
-unsigned char Curl_conn_http_version(struct Curl_easy *data,
-                                     struct connectdata *conn);
+uint8_t Curl_conn_http_version(struct Curl_easy *data,
+                               struct connectdata *conn);
+
+/* Return the HTTP version used on the connection filter chain
+ * or 0 if unknown. Value otherwise is 09, 10, 11, etc. */
+uint8_t Curl_conn_cf_http_version(struct Curl_easy *data,
+                                  struct Curl_cfilter *cf);
 
 /* Get the TRNSPRT_* the connection is using */
 unsigned char Curl_conn_get_transport(struct Curl_easy *data,
                                       struct connectdata *conn);
 
-/* Get the negotiated ALPN protocol or NULL if none in play */
-const char *Curl_conn_get_alpn_negotiated(struct Curl_easy *data,
-                                          struct connectdata *conn);
+void Curl_conn_cntrl_update_info(struct Curl_easy *data,
+                                 struct connectdata *conn);
 
-/**
- * Close the filter chain at `sockindex` for connection `data->conn`.
- * Filters remain in place and may be connected again afterwards.
- */
-void Curl_conn_close(struct Curl_easy *data, int sockindex);
+void Curl_cfchain_cntrl_report_stats(struct Curl_easy *data,
+                                     struct Curl_cfchain *chain);
 
-/**
- * Shutdown the connection at `sockindex` non-blocking, using timeout
- * from `data->set.shutdowntimeout`, default DEFAULT_SHUTDOWN_TIMEOUT_MS.
- * Will return CURLE_OK and *done == FALSE if not finished.
- */
-CURLcode Curl_conn_shutdown(struct Curl_easy *data, int sockindex, bool *done);
+void Curl_cfchain_remove_setup_filters(struct Curl_easy *data,
+                                       struct Curl_cfchain *chain);
 
-/**
- * Return if data is pending in some connection filter at chain
- * `sockindex` for connection `data->conn`.
- */
-bool Curl_conn_data_pending(struct Curl_easy *data,
-                            int sockindex);
+/* Return if data is pending in some connection filter at the
+ * primary chain of `data->conn`.  */
+bool Curl_conn_data_pending(struct Curl_easy *data);
+bool Curl_cfchain_data_pending(struct Curl_easy *data,
+                               struct Curl_cfchain *chain);
 
-/**
- * Return TRUE if any of the connection filters at chain `sockindex`
- * have data still to send.
- */
-bool Curl_conn_needs_flush(struct Curl_easy *data, int sockindex);
+/* TRUE if any of the connection filters at chain have data still to send. */
+bool Curl_cfchain_needs_flush(struct Curl_easy *data,
+                              struct Curl_cfchain *chain);
 
-/**
- * Flush any pending data on the connection filters at chain `sockindex`.
- */
-CURLcode Curl_conn_flush(struct Curl_easy *data, int sockindex);
+/* Flush any pending data on the connection filters at chain. */
+CURLcode Curl_cfchain_flush(struct Curl_easy *data,
+                            struct Curl_cfchain *chain);
 
-/**
- * Return the socket used on data's connection for FIRSTSOCKET,
- * querying filters if the whole chain has not connected yet.
- * Returns CURL_SOCKET_BAD if not available.
- */
-curl_socket_t Curl_conn_get_first_socket(struct Curl_easy *data);
+/* Perform maintenance on the connection filters.
+ * Sends CF_CTRL_MAINTENANCE to filters. */
+CURLcode Curl_conn_do_maintenance(struct Curl_easy *data);
+
+/* Get first filter instance of given type in the primary chain */
+struct Curl_cfilter *Curl_conn_get_first_cf(struct connectdata *conn,
+                                            const struct Curl_cftype *cft);
 
 /* Return a pointer to the connected socket address or NULL. */
 const struct Curl_sockaddr_ex *
-Curl_conn_get_remote_addr(struct Curl_easy *data, int sockindex);
-
-/**
- * Tell filters to forget about the socket at sockindex.
- */
-void Curl_conn_forget_socket(struct Curl_easy *data, int sockindex);
+Curl_conn_get_remote_addr(struct Curl_easy *data);
 
 /**
  * Adjust the pollset for the filter chain starting at `cf`.
@@ -474,7 +482,9 @@ void Curl_conn_forget_socket(struct Curl_easy *data, int sockindex);
 CURLcode Curl_conn_cf_adjust_pollset(struct Curl_cfilter *cf,
                                      struct Curl_easy *data,
                                      struct easy_pollset *ps);
-
+CURLcode Curl_cfchain_adjust_pollset(struct Curl_easy *data,
+                                     struct Curl_cfchain *chain,
+                                     struct easy_pollset *ps);
 /**
  * Adjust pollset from filters installed at transfer's connection.
  */
@@ -492,19 +502,20 @@ int Curl_conn_cf_poll(struct Curl_cfilter *cf,
                       timediff_t timeout_ms);
 
 /**
- * Receive data through the filter chain at `sockindex` for connection
+ * Receive data through the primary filter chain for connection
  * `data->conn`. Copy at most `len` bytes into `buf`. Return the
  * actual number of bytes copied in `*pnread`or an error.
  */
-CURLcode Curl_cf_recv(struct Curl_easy *data, int sockindex, char *buf,
-                      size_t len, size_t *pnread);
+CURLcode Curl_cf_recv(struct Curl_easy *data,
+                      char *buf, size_t len,
+                      size_t *pnread);
 
 /**
- * Send `len` bytes of data from `buf` through the filter chain `sockindex`
+ * Send `len` bytes of data from `buf` through the primary filter chain
  * at connection `data->conn`. Return the actual number of bytes written
  * in `*pnwritten` or on error.
  */
-CURLcode Curl_cf_send(struct Curl_easy *data, int sockindex,
+CURLcode Curl_cf_send(struct Curl_easy *data,
                       const uint8_t *buf, size_t len, bool eos,
                       size_t *pnwritten);
 
@@ -538,12 +549,6 @@ CURLcode Curl_conn_ev_data_setup(struct Curl_easy *data);
 
 /**
  * Notify connection filters that the transfer represented by `data`
- * is done with sending data (e.g. has uploaded everything).
- */
-void Curl_conn_ev_data_done_send(struct Curl_easy *data);
-
-/**
- * Notify connection filters that the transfer represented by `data`
  * is finished - eventually premature, e.g. before being complete.
  */
 void Curl_conn_ev_data_done(struct Curl_easy *data, bool premature);
@@ -554,69 +559,62 @@ void Curl_conn_ev_data_done(struct Curl_easy *data, bool premature);
 CURLcode Curl_conn_ev_data_pause(struct Curl_easy *data, bool do_pause);
 
 /**
- * Check if FIRSTSOCKET's cfilter chain deems connection alive.
+ * Check if primary cfilter chain deems connection alive.
  */
 bool Curl_conn_is_alive(struct Curl_easy *data, struct connectdata *conn,
                         bool *input_pending);
 
 /**
- * Try to upkeep the connection filters at sockindex.
+ * Try to upkeep the connection filters.
  */
 CURLcode Curl_conn_keep_alive(struct Curl_easy *data,
-                              struct connectdata *conn,
-                              int sockindex);
-
-#ifdef UNITTESTS
-void Curl_cf_def_close(struct Curl_cfilter *cf, struct Curl_easy *data);
-#endif
+                              struct connectdata *conn);
 
 /**
  * Get the remote hostname and port that the connection is currently
  * talking to (or will talk to).
  * Once connected or before connect starts,
- * it is `conn->host.name` and `conn->remote_port`.
+ * it is `conn->origin->hostname` and `conn->origin->port`.
  * During connect, when tunneling proxies are involved (http or socks),
  * it will be the name and port the proxy currently negotiates with.
  */
-void Curl_conn_get_current_host(struct Curl_easy *data, int sockindex,
+void Curl_conn_get_current_host(struct Curl_easy *data,
                                 const char **phost, int *pport);
 
 /**
  * Get the maximum number of parallel transfers the connection
- * expects to be able to handle at `sockindex`.
+ * expects to be able to handle.
  */
 size_t Curl_conn_get_max_concurrent(struct Curl_easy *data,
-                                    struct connectdata *conn,
-                                    int sockindex);
+                                    struct connectdata *conn);
 
 /**
  * Get the underlying error code for a transfer stream or 0 if not known.
  */
 int Curl_conn_get_stream_error(struct Curl_easy *data,
-                               struct connectdata *conn,
-                               int sockindex);
+                               struct connectdata *conn);
 
-/**
- * Get the index of the given socket in the connection's sockets.
- * Useful in calling `Curl_conn_send()/Curl_conn_recv()` with the
- * correct socket index.
- */
-int Curl_conn_sockindex(struct Curl_easy *data, curl_socket_t sockfd);
+#ifdef CURLVERBOSE
+void Curl_cfchain_trc(struct Curl_easy *data,
+                      struct Curl_cfilter *cf_report,
+                      struct Curl_cfchain *chain,
+                      const char *info);
+#endif
 
 /*
- * Receive data on the connection, using FIRSTSOCKET/SECONDARYSOCKET.
- * Will return CURLE_AGAIN iff blocked on receiving.
+ * Receive data on the connection.
+ * Return CURLE_AGAIN iff blocked on receiving.
  */
-CURLcode Curl_conn_recv(struct Curl_easy *data, int sockindex,
-                        char *buf, size_t buffersize,
+CURLcode Curl_conn_recv(struct Curl_easy *data,
+                        char *buf, size_t len,
                         size_t *pnread);
 
 /*
- * Send data on the connection, using FIRSTSOCKET/SECONDARYSOCKET.
- * Will return CURLE_AGAIN iff blocked on sending.
+ * Send data on the connection.
+ * Return CURLE_AGAIN iff blocked on sending.
  */
-CURLcode Curl_conn_send(struct Curl_easy *data, int sockindex,
-                        const void *buf, size_t blen, bool eos,
+CURLcode Curl_conn_send(struct Curl_easy *data,
+                        const void *buf, size_t len, bool eos,
                         size_t *pnwritten);
 
 /**
@@ -657,7 +655,7 @@ struct cf_call_data {
 #define CF_DATA_SAVE(save, cf, data) \
   do { \
     (save) = CF_CTX_CALL_DATA(cf); \
-    DEBUGASSERT((save).data == NULL || (save).depth > 0); \
+    DEBUGASSERT(!(save).data || (save).depth > 0); \
     CF_CTX_CALL_DATA(cf).depth++;  \
     CF_CTX_CALL_DATA(cf).data = (struct Curl_easy *)CURL_UNCONST(data); \
   } while(0)
@@ -665,7 +663,7 @@ struct cf_call_data {
 #define CF_DATA_RESTORE(cf, save) \
   do { \
     DEBUGASSERT(CF_CTX_CALL_DATA(cf).depth == (save).depth + 1); \
-    DEBUGASSERT((save).data == NULL || (save).depth > 0); \
+    DEBUGASSERT(!(save).data || (save).depth > 0); \
     CF_CTX_CALL_DATA(cf) = (save); \
   } while(0)
 

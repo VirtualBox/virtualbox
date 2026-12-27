@@ -27,7 +27,7 @@
 
 SUB_DEPTH = ../../..
 include $(KBUILD_PATH)/subheader.kmk
-VBOX_PATH_LIBCURL = $(PATH_ROOT)/src/libs/curl-8.18.0
+VBOX_PATH_LIBCURL = $(PATH_ROOT)/src/libs/curl-8.24.0
 
 LIBRARIES += VBox-libcurl
 VBox-libcurl_TEMPLATE       = VBoxR3RuntimeDllNonPedantic
@@ -42,6 +42,7 @@ VBox-libcurl_DEFS           = \
 	CURL_DISABLE_FILE \
 	CURL_DISABLE_DICT \
 	CURL_DISABLE_HSTS \
+	CURL_DISABLE_HTTPSIG \
 	CURL_DISABLE_IMAP \
 	CURL_DISABLE_MQTT \
 	CURL_DISABLE_NTLM \
@@ -65,19 +66,23 @@ VBox-libcurl_INCS           = \
 	$(VBox-libcurl_0_OUTDIR)/lib \
 	$(VBOX_PATH_LIBCURL)/lib
 VBox-libcurl_SOURCES        = \
-	lib/asyn-base.c \
+	lib/api.c \
+	lib/vdns/asyn-base.c \
 	lib/curlx/base64.c \
+	lib/curlx/basename.c \
 	lib/bufq.c \
 	lib/bufref.c \
 	lib/conncache.c \
 	lib/connect.c \
 	lib/content_encoding.c \
 	lib/cookie.c \
+	lib/creds.c \
 	lib/cshutdn.c \
 	lib/cf-haproxy.c \
 	lib/cf-h1-proxy.c \
 	lib/cf-https-connect.c \
 	lib/cf-ip-happy.c \
+	lib/cf-setup.c \
 	lib/cf-socket.c \
 	lib/cfilters.c \
 	lib/curl_addrinfo.c \
@@ -86,20 +91,24 @@ VBox-libcurl_SOURCES        = \
 	lib/curl_fopen.c \
 	lib/curl_memrchr.c \
 	lib/curl_range.c \
+	lib/curl_refcount.c \
 	lib/curl_sasl.c \
 	lib/curl_sha512_256.c \
 	lib/curl_share.c \
 	lib/curl_trc.c \
 	lib/cw-out.c \
 	lib/cw-pause.c \
-	lib/doh.c \
+	lib/vdns/cf-dns.c \
+	lib/vdns/dnscache.c \
+	lib/vdns/doh.c \
 	lib/curlx/dynbuf.c \
 	lib/dynhds.c \
 	lib/easy.c \
 	lib/escape.c \
 	lib/fileinfo.c \
-	lib/curlx/fopen.c \
+	lib/curlx/win32-fopen.c \
 	lib/formdata.c \
+	lib/frzn_strs.c \
 	lib/ftp.c \
 	lib/ftplistparser.c \
 	lib/getenv.c \
@@ -107,9 +116,9 @@ VBox-libcurl_SOURCES        = \
 	lib/hash.c \
 	lib/headers.c \
 	lib/hmac.c \
-	lib/hostip.c \
-	lib/hostip4.c \
-	lib/hostip6.c \
+	lib/vdns/hostip.c \
+	lib/vdns/hostip4.c \
+	lib/vdns/hostip6.c \
 	lib/http.c \
 	lib/http1.c \
 	lib/http_aws_sigv4.c \
@@ -130,10 +139,13 @@ VBox-libcurl_SOURCES        = \
 	lib/curlx/multibyte.c \
 	lib/netrc.c \
 	lib/curlx/nonblock.c \
-	lib/noproxy.c \
 	lib/parsedate.c \
+	lib/peer.c \
 	lib/pingpong.c \
 	lib/progress.c \
+	lib/protocol.c \
+	lib/proxy.c \
+	lib/ptrarray.c \
 	lib/rand.c \
 	lib/ratelimit.c \
 	lib/request.c \
@@ -148,7 +160,7 @@ VBox-libcurl_SOURCES        = \
 	lib/strcase.c \
 	lib/strequal.c \
 	lib/curlx/strcopy.c \
-	lib/strdup.c \
+	lib/curlx/strdup.c \
 	lib/curlx/strerr.c \
 	lib/strerror.c \
 	lib/curlx/strparse.c \
@@ -156,6 +168,8 @@ VBox-libcurl_SOURCES        = \
 	lib/curlx/timediff.c \
 	lib/curlx/timeval.c \
 	lib/transfer.c \
+	lib/u8_strset.c \
+	lib/u32_ptrset.c \
 	lib/uint-bset.c \
 	lib/uint-spbset.c \
 	lib/uint-table.c \
@@ -163,6 +177,7 @@ VBox-libcurl_SOURCES        = \
 	lib/urlapi.c \
 	lib/vtls/openssl.c \
 	lib/vtls/vtls.c \
+	lib/vtls/vtls_config.c \
 	lib/vtls/vtls_scache.c \
 	lib/curlx/wait.c \
 	lib/curlx/warnless.c \
@@ -174,7 +189,8 @@ VBox-libcurl_SOURCES        = \
 	lib/vtls/hostcheck.c \
 	lib/vtls/keylog.c
 VBox-libcurl_SOURCES.win = \
-	lib/system_win32.c \
+	lib/curl_threads.c \
+	lib/curlx/snprintf.c \
 	lib/curlx/version_win32.c \
 	lib/curlx/winapi.c
 VBox-libcurl_SOURCES.darwin = \

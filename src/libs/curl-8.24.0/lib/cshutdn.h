@@ -24,83 +24,109 @@
  * SPDX-License-Identifier: curl
  *
  ***************************************************************************/
+#include "ptrarray.h"
+
 struct connectdata;
 struct Curl_easy;
+struct Curl_cfchain;
 struct curl_pollfds;
 struct Curl_waitfds;
 struct Curl_multi;
 struct Curl_share;
+struct Curl_sigpipe_ctx;
 
-/* Run the shutdown of the connection once.
- * Will shortly attach/detach `data` to `conn` while doing so.
- * `done` will be set TRUE if any error was encountered or if
- * the connection was shut down completely. */
-void Curl_cshutdn_run_once(struct Curl_easy *data,
-                           struct connectdata *conn,
-                           bool *done);
 
 /* Terminates the connection, e.g. closes and destroys it.
- * If `run_shutdown` is TRUE, the shutdown will be run once before
- * terminating it.
- * Takes ownership of `conn`. */
-void Curl_cshutdn_terminate(struct Curl_easy *data,
+ * If `do_shutdown` is TRUE, the shutdown will be run once.
+ * Takes ownership of `conn`. `conn` MUST no longer be in
+ * a pool or on a shutdown list. */
+void Curl_cshutdn_terminate(struct Curl_easy *admin,
                             struct connectdata *conn,
-                            bool run_shutdown);
+                            bool do_shutdown);
+
+/* Start the shutdown timer,
+ * marks the connection as being shut down. */
+void Curl_cshutdn_start_timer(struct Curl_easy *data,
+                              struct Curl_cfchain *chain,
+                              int timeout_ms);
+/* Clear the shutdown timer at the chain again. */
+void Curl_cshutdn_clear_timer(struct Curl_cfchain *chain);
+
+/* Return how much time there is left to shutdown the connection.
+ * Returns 0 if there is no limit or shutdown has not started. */
+timediff_t Curl_cshutdn_timeleft_ms(struct Curl_easy *data,
+                                    struct Curl_cfchain *chain);
+
+#define CURL_CFCHAIN_IN_SHUTDOWN(c)  ((c)->shutdown_start_ms >= 0)
+
+/* Shutdown the connection filter chain non-blocking.
+ * Will start the shutdown timer if not already set.
+ * Return CURLE_OK and *done == FALSE if not finished. */
+CURLcode Curl_cshutdn_cfchain_try_once(struct Curl_easy *data,
+                                       struct Curl_cfchain *chain,
+                                       bool *done);
+
+/* Run the shutdown of the connection once non-blocking for both
+ * socket indices. Will start the shutdown timer if not already set.
+ * Shortly attach/detach the admin handle to `conn` while doing so.
+ * `done` will be set TRUE if any error was encountered or if
+ * the connection was shut down completely. */
+void Curl_cshutdn_try_once(struct Curl_easy *admin,
+                           struct connectdata *conn, bool *done);
 
 /* A `cshutdown` is always owned by a multi handle to maintain
  * the connections to be shut down. It registers timers and
  * sockets to monitor via the multi handle. */
 struct cshutdn {
-  struct Curl_llist list;    /* connections being shut down */
-  struct Curl_multi *multi;  /* the multi owning this */
-  BIT(initialised);
+  struct ptrarray conns;    /* connections being shut down */
 };
 
 /* Init as part of the given multi handle. */
-int Curl_cshutdn_init(struct cshutdn *cshutdn,
-                      struct Curl_multi *multi);
+void Curl_cshutdn_init(struct cshutdn *cshutdn);
 
 /* Terminate all remaining connections and free resources. */
 void Curl_cshutdn_destroy(struct cshutdn *cshutdn,
-                          struct Curl_easy *data);
+                          struct Curl_easy *admin);
 
 /* Number of connections being shut down. */
-size_t Curl_cshutdn_count(struct Curl_easy *data);
+size_t Curl_cshutdn_count(struct cshutdn *cshutdn);
 
 /* Number of connections to the destination being shut down. */
-size_t Curl_cshutdn_dest_count(struct Curl_easy *data,
+size_t Curl_cshutdn_dest_count(struct cshutdn *cshutdn,
                                const char *destination);
 
-/* Close the oldest connection in shutdown to destination or,
+/* Close the oldest `count` connections in shutdown to destination or,
  * when destination is NULL for any destination.
- * Return TRUE if a connection has been closed. */
-bool Curl_cshutdn_close_oldest(struct Curl_easy *data,
-                               const char *destination);
+ * Return the number of connections closed. */
+size_t Curl_cshutdn_close_oldest(struct cshutdn *cshutdn,
+                                 struct Curl_easy *admin,
+                                 const char *destination,
+                                 size_t count);
 
-/* Add a connection to have it shut down. Will terminate the oldest
- * connection when total connection limit of multi is being reached. */
+/* Add a connection to have it shut down. Terminate the oldest
+ * connection when shutdowns exceed max_shutdowns. */
 void Curl_cshutdn_add(struct cshutdn *cshutdn,
+                      struct Curl_multi *multi,
                       struct connectdata *conn,
-                      size_t conns_in_pool);
+                      size_t max_shutdowns);
 
 /* Add sockets and POLLIN/OUT flags for connections being shut down. */
 CURLcode Curl_cshutdn_add_pollfds(struct cshutdn *cshutdn,
-                                  struct Curl_easy *data,
+                                  struct Curl_easy *admin,
                                   struct curl_pollfds *cpfds);
 
 unsigned int Curl_cshutdn_add_waitfds(struct cshutdn *cshutdn,
-                                      struct Curl_easy *data,
+                                      struct Curl_easy *admin,
                                       struct Curl_waitfds *cwfds);
 
 void Curl_cshutdn_setfds(struct cshutdn *cshutdn,
-                         struct Curl_easy *data,
+                         struct Curl_easy *admin,
                          fd_set *read_fd_set, fd_set *write_fd_set,
                          int *maxfd);
 
-/* Run shut down connections using socket. If socket is CURL_SOCKET_TIMEOUT,
- * run maintenance on all connections. */
+/* Run maintenance on all connections. */
 void Curl_cshutdn_perform(struct cshutdn *cshutdn,
-                          struct Curl_easy *data,
-                          curl_socket_t s);
+                          struct Curl_easy *admin,
+                          struct Curl_sigpipe_ctx *sigpipe_ctx);
 
 #endif /* HEADER_CURL_CSHUTDN_H */

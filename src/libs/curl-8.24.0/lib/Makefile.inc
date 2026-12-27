@@ -23,43 +23,46 @@
 ###########################################################################
 # Shared between CMakeLists.txt and Makefile.am
 
-LIB_CURLX_CFILES = \
-  curlx/base64.c   \
-  curlx/dynbuf.c   \
-  curlx/fopen.c    \
-  curlx/inet_ntop.c \
-  curlx/inet_pton.c \
-  curlx/multibyte.c \
-  curlx/nonblock.c \
-  curlx/strcopy.c  \
-  curlx/strerr.c   \
-  curlx/strparse.c \
-  curlx/timediff.c \
-  curlx/timeval.c  \
+LIB_CURLX_CFILES =      \
+  curlx/base64.c        \
+  curlx/basename.c      \
+  curlx/dynbuf.c        \
+  curlx/win32-fopen.c   \
+  curlx/inet_ntop.c     \
+  curlx/inet_pton.c     \
+  curlx/multibyte.c     \
+  curlx/nonblock.c      \
+  curlx/snprintf.c      \
+  curlx/strcopy.c       \
+  curlx/strdup.c        \
+  curlx/strerr.c        \
+  curlx/strparse.c      \
+  curlx/timediff.c      \
+  curlx/timeval.c       \
   curlx/version_win32.c \
-  curlx/wait.c     \
-  curlx/warnless.c \
+  curlx/wait.c          \
+  curlx/warnless.c      \
   curlx/winapi.c
 
-LIB_CURLX_HFILES = \
-  curlx/binmode.h  \
-  curlx/base64.h   \
-  curlx/curlx.h    \
-  curlx/dynbuf.h   \
-  curlx/fopen.h    \
-  curlx/inet_ntop.h \
-  curlx/inet_pton.h \
-  curlx/multibyte.h \
-  curlx/nonblock.h \
-  curlx/snprintf.h \
-  curlx/strcopy.h  \
-  curlx/strerr.h   \
-  curlx/strparse.h \
-  curlx/timediff.h \
-  curlx/timeval.h  \
+LIB_CURLX_HFILES =      \
+  curlx/base64.h        \
+  curlx/basename.h      \
+  curlx/dynbuf.h        \
+  curlx/win32-fopen.h   \
+  curlx/inet_ntop.h     \
+  curlx/inet_pton.h     \
+  curlx/multibyte.h     \
+  curlx/nonblock.h      \
+  curlx/snprintf.h      \
+  curlx/strcopy.h       \
+  curlx/strdup.h        \
+  curlx/strerr.h        \
+  curlx/strparse.h      \
+  curlx/timediff.h      \
+  curlx/timeval.h       \
   curlx/version_win32.h \
-  curlx/wait.h     \
-  curlx/warnless.h \
+  curlx/wait.h          \
+  curlx/warnless.h      \
   curlx/winapi.h
 
 LIB_VAUTH_CFILES =      \
@@ -70,8 +73,6 @@ LIB_VAUTH_CFILES =      \
   vauth/gsasl.c         \
   vauth/krb5_gssapi.c   \
   vauth/krb5_sspi.c     \
-  vauth/ntlm.c          \
-  vauth/ntlm_sspi.c     \
   vauth/oauth2.c        \
   vauth/spnego_gssapi.c \
   vauth/spnego_sspi.c   \
@@ -80,6 +81,26 @@ LIB_VAUTH_CFILES =      \
 LIB_VAUTH_HFILES =      \
   vauth/digest.h        \
   vauth/vauth.h
+
+LIB_VDNS_CFILES =           \
+  vdns/asyn-ares.c          \
+  vdns/asyn-base.c          \
+  vdns/asyn-thrdd.c         \
+  vdns/cf-dns.c             \
+  vdns/dnscache.c           \
+  vdns/doh.c                \
+  vdns/hostip.c             \
+  vdns/hostip4.c            \
+  vdns/hostip6.c            \
+  vdns/httpsrr.c
+
+LIB_VDNS_HFILES =           \
+  vdns/asyn.h               \
+  vdns/cf-dns.h             \
+  vdns/dnscache.h           \
+  vdns/doh.h                \
+  vdns/hostip.h             \
+  vdns/httpsrr.h
 
 LIB_VTLS_CFILES =           \
   vtls/apple.c              \
@@ -93,6 +114,7 @@ LIB_VTLS_CFILES =           \
   vtls/schannel.c           \
   vtls/schannel_verify.c    \
   vtls/vtls.c               \
+  vtls/vtls_config.c        \
   vtls/vtls_scache.c        \
   vtls/vtls_spack.c         \
   vtls/wolfssl.c            \
@@ -110,30 +132,39 @@ LIB_VTLS_HFILES =           \
   vtls/schannel.h           \
   vtls/schannel_int.h       \
   vtls/vtls.h               \
+  vtls/vtls_config.h        \
   vtls/vtls_int.h           \
   vtls/vtls_scache.h        \
   vtls/vtls_spack.h         \
   vtls/wolfssl.h            \
   vtls/x509asn1.h
 
-LIB_VQUIC_CFILES = \
-  vquic/curl_ngtcp2.c   \
-  vquic/curl_osslq.c   \
-  vquic/curl_quiche.c   \
-  vquic/vquic.c \
+LIB_VQUIC_CFILES =          \
+  vquic/capsule.c           \
+  vquic/cf-capsule.c        \
+  vquic/cf-ngtcp2.c         \
+  vquic/cf-ngtcp2-cmn.c     \
+  vquic/cf-ngtcp2-proxy.c   \
+  vquic/cf-quiche.c         \
+  vquic/ngtcp2_shim.c       \
+  vquic/vquic.c             \
   vquic/vquic-tls.c
 
-LIB_VQUIC_HFILES = \
-  vquic/curl_ngtcp2.h   \
-  vquic/curl_osslq.h   \
-  vquic/curl_quiche.h   \
-  vquic/vquic.h    \
-  vquic/vquic_int.h \
+LIB_VQUIC_HFILES =          \
+  vquic/capsule.h           \
+  vquic/cf-capsule.h        \
+  vquic/cf-ngtcp2.h         \
+  vquic/cf-ngtcp2-cmn.h     \
+  vquic/cf-ngtcp2-proxy.h   \
+  vquic/cf-quiche.h         \
+  vquic/ngtcp2_shim.h       \
+  vquic/vquic.h             \
+  vquic/vquic_int.h         \
   vquic/vquic-tls.h
 
-LIB_VSSH_CFILES =  \
-  vssh/libssh.c    \
-  vssh/libssh2.c   \
+LIB_VSSH_CFILES =    \
+  vssh/libssh.c      \
+  vssh/libssh2.c     \
   vssh/vssh.c
 
 LIB_VSSH_HFILES =    \
@@ -143,9 +174,7 @@ LIB_VSSH_HFILES =    \
 LIB_CFILES =         \
   altsvc.c           \
   amigaos.c          \
-  asyn-ares.c        \
-  asyn-base.c        \
-  asyn-thrdd.c       \
+  api.c              \
   bufq.c             \
   bufref.c           \
   cf-h1-proxy.c      \
@@ -153,24 +182,25 @@ LIB_CFILES =         \
   cf-haproxy.c       \
   cf-https-connect.c \
   cf-ip-happy.c      \
+  cf-recvbuf.c       \
+  cf-setup.c         \
   cf-socket.c        \
   cfilters.c         \
   conncache.c        \
   connect.c          \
   content_encoding.c \
   cookie.c           \
+  creds.c            \
   cshutdn.c          \
   curl_addrinfo.c    \
-  curl_endian.c      \
   curl_fnmatch.c     \
   curl_fopen.c       \
   curl_get_line.c    \
   curl_gethostname.c \
   curl_gssapi.c      \
   curl_memrchr.c     \
-  curl_ntlm_core.c   \
   curl_range.c       \
-  curl_rtmp.c        \
+  curl_refcount.c    \
   curl_sasl.c        \
   curl_sha512_256.c  \
   curl_share.c       \
@@ -180,7 +210,6 @@ LIB_CFILES =         \
   cw-out.c           \
   cw-pause.c         \
   dict.c             \
-  doh.c              \
   dynhds.c           \
   easy.c             \
   easygetopt.c       \
@@ -190,6 +219,7 @@ LIB_CFILES =         \
   file.c             \
   fileinfo.c         \
   formdata.c         \
+  frzn_strs.c        \
   ftp.c              \
   ftplistparser.c    \
   getenv.c           \
@@ -198,27 +228,23 @@ LIB_CFILES =         \
   hash.c             \
   headers.c          \
   hmac.c             \
-  hostip.c           \
-  hostip4.c          \
-  hostip6.c          \
   hsts.c             \
   http.c             \
   http1.c            \
   http2.c            \
   http_aws_sigv4.c   \
+  http_httpsig.c     \
+  curl_ed25519.c     \
   http_chunks.c      \
   http_digest.c      \
   http_negotiate.c   \
-  http_ntlm.c        \
   http_proxy.c       \
-  httpsrr.c          \
   idn.c              \
   if2ip.c            \
   imap.c             \
   ldap.c             \
   llist.c            \
   macos.c            \
-  md4.c              \
   md5.c              \
   memdebug.c         \
   mime.c             \
@@ -228,13 +254,17 @@ LIB_CFILES =         \
   multi_ev.c         \
   multi_ntfy.c       \
   netrc.c            \
-  noproxy.c          \
+  ngh2_shim.c        \
   openldap.c         \
   parsedate.c        \
+  peer.c             \
   pingpong.c         \
   pop3.c             \
   progress.c         \
+  protocol.c         \
+  proxy.c            \
   psl.c              \
+  ptrarray.c         \
   rand.c             \
   ratelimit.c        \
   request.c          \
@@ -244,7 +274,6 @@ LIB_CFILES =         \
   setopt.c           \
   sha256.c           \
   slist.c            \
-  smb.c              \
   smtp.c             \
   socketpair.c       \
   socks.c            \
@@ -252,15 +281,16 @@ LIB_CFILES =         \
   socks_sspi.c       \
   splay.c            \
   strcase.c          \
-  strdup.c           \
   strequal.c         \
   strerror.c         \
-  system_win32.c     \
   telnet.c           \
   tftp.c             \
+  thrdpool.c         \
+  thrdqueue.c        \
   transfer.c         \
+  u8_strset.c        \
+  u32_ptrset.c       \
   uint-bset.c        \
-  uint-hash.c        \
   uint-spbset.c      \
   uint-table.c       \
   url.c              \
@@ -271,8 +301,8 @@ LIB_CFILES =         \
 LIB_HFILES =         \
   altsvc.h           \
   amigaos.h          \
+  api.h              \
   arpa_telnet.h      \
-  asyn.h             \
   bufq.h             \
   bufref.h           \
   cf-h1-proxy.h      \
@@ -280,6 +310,8 @@ LIB_HFILES =         \
   cf-haproxy.h       \
   cf-https-connect.h \
   cf-ip-happy.h      \
+  cf-recvbuf.h       \
+  cf-setup.h         \
   cf-socket.h        \
   cfilters.h         \
   conncache.h        \
@@ -287,9 +319,9 @@ LIB_HFILES =         \
   connect.h          \
   content_encoding.h \
   cookie.h           \
+  creds.h            \
   curl_addrinfo.h    \
   curl_ctype.h       \
-  curl_endian.h      \
   curl_fnmatch.h     \
   curl_fopen.h       \
   curl_get_line.h    \
@@ -297,16 +329,13 @@ LIB_HFILES =         \
   curl_gssapi.h      \
   curl_hmac.h        \
   curl_ldap.h        \
-  curl_md4.h         \
   curl_md5.h         \
   curl_memrchr.h     \
-  curl_ntlm_core.h   \
   curl_printf.h      \
   curl_range.h       \
-  curl_rtmp.h        \
+  curl_refcount.h    \
   curl_sasl.h        \
   curl_setup.h       \
-  curl_setup_once.h  \
   curl_sha256.h      \
   curl_sha512_256.h  \
   curl_share.h       \
@@ -316,7 +345,6 @@ LIB_HFILES =         \
   cw-out.h           \
   cw-pause.h         \
   dict.h             \
-  doh.h              \
   dynhds.h           \
   easy_lock.h        \
   easyif.h           \
@@ -326,25 +354,26 @@ LIB_HFILES =         \
   file.h             \
   fileinfo.h         \
   formdata.h         \
+  frzn_strs.h        \
   ftp.h              \
+  ftp-int.h          \
   ftplistparser.h    \
   functypes.h        \
   getinfo.h          \
   gopher.h           \
   hash.h             \
   headers.h          \
-  hostip.h           \
   hsts.h             \
   http.h             \
   http1.h            \
   http2.h            \
   http_aws_sigv4.h   \
+  http_httpsig.h     \
+  curl_ed25519.h     \
   http_chunks.h      \
   http_digest.h      \
   http_negotiate.h   \
-  http_ntlm.h        \
   http_proxy.h       \
-  httpsrr.h          \
   idn.h              \
   if2ip.h            \
   imap.h             \
@@ -357,12 +386,16 @@ LIB_HFILES =         \
   multi_ntfy.h       \
   multiif.h          \
   netrc.h            \
-  noproxy.h          \
+  ngh2_shim.h        \
   parsedate.h        \
+  peer.h             \
   pingpong.h         \
   pop3.h             \
   progress.h         \
+  protocol.h         \
+  proxy.h            \
   psl.h              \
+  ptrarray.h         \
   rand.h             \
   ratelimit.h        \
   request.h          \
@@ -375,21 +408,21 @@ LIB_HFILES =         \
   setup-win32.h      \
   sigpipe.h          \
   slist.h            \
-  smb.h              \
   smtp.h             \
   sockaddr.h         \
   socketpair.h       \
   socks.h            \
   splay.h            \
   strcase.h          \
-  strdup.h           \
   strerror.h         \
-  system_win32.h     \
   telnet.h           \
   tftp.h             \
+  thrdpool.h         \
+  thrdqueue.h        \
   transfer.h         \
+  u8_strset.h        \
+  u32_ptrset.h       \
   uint-bset.h        \
-  uint-hash.h        \
   uint-spbset.h      \
   uint-table.h       \
   url.h              \
@@ -399,7 +432,9 @@ LIB_HFILES =         \
 
 LIB_RCFILES = libcurl.rc
 
-CSOURCES = $(LIB_CFILES) $(LIB_VAUTH_CFILES) $(LIB_VTLS_CFILES) \
-  $(LIB_VQUIC_CFILES) $(LIB_VSSH_CFILES) $(LIB_CURLX_CFILES)
-HHEADERS = $(LIB_HFILES) $(LIB_VAUTH_HFILES) $(LIB_VTLS_HFILES) \
-  $(LIB_VQUIC_HFILES) $(LIB_VSSH_HFILES) $(LIB_CURLX_HFILES)
+CSOURCES = $(LIB_CFILES) $(LIB_VAUTH_CFILES) $(LIB_VDNS_CFILES) \
+  $(LIB_VTLS_CFILES) $(LIB_VQUIC_CFILES) $(LIB_VSSH_CFILES) \
+  $(LIB_CURLX_CFILES)
+HHEADERS = $(LIB_HFILES) $(LIB_VAUTH_HFILES) $(LIB_VDNS_HFILES) \
+  $(LIB_VTLS_HFILES) $(LIB_VQUIC_HFILES) $(LIB_VSSH_HFILES) \
+  $(LIB_CURLX_HFILES)

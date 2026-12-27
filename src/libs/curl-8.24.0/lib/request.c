@@ -26,7 +26,6 @@
 #include "urldata.h"
 #include "cfilters.h"
 #include "curlx/dynbuf.h"
-#include "doh.h"
 #include "progress.h"
 #include "request.h"
 #include "sendf.h"
@@ -52,8 +51,8 @@ CURLcode Curl_req_soft_reset(struct SingleRequest *req,
   req->eos_written = FALSE;
   req->eos_read = FALSE;
   req->eos_sent = FALSE;
+  req->refused_stream = FALSE;
   req->ignorebody = FALSE;
-  req->shutdown = FALSE;
   req->bytecount = 0;
   req->writebytecount = 0;
   req->header = FALSE;
@@ -64,6 +63,11 @@ CURLcode Curl_req_soft_reset(struct SingleRequest *req,
   req->httpversion_sent = 0;
   req->httpversion = 0;
   req->sendbuf_hds_len = 0;
+
+  curlx_safefree(req->hd_auth);
+#ifndef CURL_DISABLE_PROXY
+  curlx_safefree(req->hd_proxy_auth);
+#endif
 
   result = Curl_client_start(data);
   if(result)
@@ -102,9 +106,6 @@ CURLcode Curl_req_done(struct SingleRequest *req,
   if(!aborted)
     (void)req_flush(data);
   Curl_client_reset(data);
-#ifndef CURL_DISABLE_DOH
-  Curl_doh_close(data);
-#endif
   return CURLE_OK;
 }
 
@@ -112,14 +113,20 @@ void Curl_req_hard_reset(struct SingleRequest *req, struct Curl_easy *data)
 {
   struct curltime t0 = { 0, 0 };
 
-  Curl_safefree(req->newurl);
+  curlx_safefree(req->newurl);
+  curlx_safefree(req->hd_auth);
+#ifndef CURL_DISABLE_PROXY
+  curlx_safefree(req->hd_proxy_auth);
+#endif
+#ifndef CURL_DISABLE_COOKIES
+  curlx_safefree(req->cookiehost);
+#endif
   Curl_client_reset(data);
   if(req->sendbuf_init)
     Curl_bufq_reset(&req->sendbuf);
 
-#ifndef CURL_DISABLE_DOH
-  Curl_doh_close(data);
-#endif
+  /* clear any resolve data */
+  Curl_resolv_destroy_all(data);
   /* Can no longer memset() this struct as we need to keep some state */
   req->size = -1;
   req->maxdownload = -1;
@@ -132,7 +139,7 @@ void Curl_req_hard_reset(struct SingleRequest *req, struct Curl_easy *data)
   req->headerline = 0;
   req->offset = 0;
   req->httpcode = 0;
-  req->keepon = 0;
+  req->io_flags = 0;
   req->upgr101 = UPGR101_NONE;
   req->sendbuf_hds_len = 0;
   req->timeofdoc = 0;
@@ -147,22 +154,30 @@ void Curl_req_hard_reset(struct SingleRequest *req, struct Curl_easy *data)
   req->eos_written = FALSE;
   req->eos_read = FALSE;
   req->eos_sent = FALSE;
+  req->refused_stream = FALSE;
   req->rewind_read = FALSE;
   req->upload_done = FALSE;
   req->upload_aborted = FALSE;
   req->ignorebody = FALSE;
   req->http_bodyless = FALSE;
   req->chunk = FALSE;
+  req->resp_trailer = FALSE;
   req->ignore_cl = FALSE;
   req->upload_chunky = FALSE;
   req->no_body = data->set.opt_no_body;
   req->authneg = FALSE;
-  req->shutdown = FALSE;
+  /* Unpause all directions */
+  Curl_rlimit_block(&data->progress.dl.rlimit, FALSE, &t0);
+  Curl_rlimit_block(&data->progress.ul.rlimit, FALSE, &t0);
 }
 
 void Curl_req_free(struct SingleRequest *req, struct Curl_easy *data)
 {
-  Curl_safefree(req->newurl);
+  curlx_safefree(req->newurl);
+  curlx_safefree(req->hd_auth);
+#ifndef CURL_DISABLE_PROXY
+  curlx_safefree(req->hd_proxy_auth);
+#endif
   if(req->sendbuf_init)
     Curl_bufq_free(&req->sendbuf);
   Curl_client_cleanup(data);
@@ -206,7 +221,7 @@ static CURLcode xfer_send(struct Curl_easy *data,
     DEBUGF(infof(data, "sending last upload chunk of %zu bytes", blen));
     eos = TRUE;
   }
-  result = Curl_xfer_send(data, buf, blen, eos, pnwritten);
+  result = Curl_xfer_try_send(data, buf, blen, eos, pnwritten);
   if(!result) {
     if(eos && (blen == *pnwritten))
       data->req.eos_sent = TRUE;
@@ -253,13 +268,23 @@ static CURLcode req_set_upload_done(struct Curl_easy *data)
 {
   DEBUGASSERT(!data->req.upload_done);
   data->req.upload_done = TRUE;
-  data->req.keepon &= ~KEEP_SEND; /* we are done sending */
+  CURL_REQ_CLEAR_SEND(data);
 
-  Curl_pgrsTime(data, TIMER_POSTRANSFER);
+  if(data->mstate >= MSTATE_DID)
+    Curl_pgrsTime(data, TIMER_POSTRANSFER);
   Curl_creader_done(data, data->req.upload_aborted);
 
   if(data->req.upload_aborted) {
-    Curl_bufq_reset(&data->req.sendbuf);
+    /* If we have not already sent EOS, clear buffer and read flag,
+     * so we no longer flush anything. If EOS has been sent, our
+     * sendbuf should be empty. */
+    if(!data->req.eos_sent) {
+      Curl_bufq_reset(&data->req.sendbuf);
+      data->req.eos_read = FALSE;
+    }
+    else
+      DEBUGASSERT(Curl_bufq_is_empty(&data->req.sendbuf));
+
     if(data->req.writebytecount)
       infof(data, "abort upload after having sent %" FMT_OFF_T " bytes",
             data->req.writebytecount);
@@ -276,7 +301,7 @@ static CURLcode req_set_upload_done(struct Curl_easy *data)
           "Request completely sent off");
   }
 
-  return Curl_xfer_send_close(data);
+  return CURLE_OK;
 }
 
 static CURLcode req_flush(struct Curl_easy *data)
@@ -292,7 +317,7 @@ static CURLcode req_flush(struct Curl_easy *data)
       return result;
     if(!Curl_bufq_is_empty(&data->req.sendbuf)) {
       DEBUGF(infof(data, "Curl_req_flush(len=%zu) -> EAGAIN",
-             Curl_bufq_len(&data->req.sendbuf)));
+                   Curl_bufq_len(&data->req.sendbuf)));
       return CURLE_AGAIN;
     }
   }
@@ -312,21 +337,6 @@ static CURLcode req_flush(struct Curl_easy *data)
 
   if(!data->req.upload_done && data->req.eos_read && data->req.eos_sent) {
     DEBUGASSERT(Curl_bufq_is_empty(&data->req.sendbuf));
-    if(data->req.shutdown) {
-      bool done;
-      result = Curl_xfer_send_shutdown(data, &done);
-      if(result && data->req.shutdown_err_ignore) {
-        infof(data, "Shutdown send direction error: %d. Broken server? "
-              "Proceeding as if everything is ok.", result);
-        result = CURLE_OK;
-        done = TRUE;
-      }
-
-      if(result)
-        return result;
-      if(!done)
-        return CURLE_AGAIN;
-    }
     return req_set_upload_done(data);
   }
   return CURLE_OK;
@@ -364,7 +374,7 @@ static CURLcode req_send_buffer_add(struct Curl_easy *data,
 CURLcode Curl_req_send(struct Curl_easy *data, struct dynbuf *req,
                        unsigned char httpversion)
 {
-  CURLcode result;
+  CURLcode result = CURLE_OK;
   const char *buf;
   size_t blen, nwritten;
 
@@ -376,7 +386,7 @@ CURLcode Curl_req_send(struct Curl_easy *data, struct dynbuf *req,
   blen = curlx_dyn_len(req);
   /* if the sendbuf is empty and the request without body and
    * the length to send fits info a sendbuf chunk, we send it directly.
-   * If `blen` is larger then `chunk_size`, we can not. Because we
+   * If `blen` is larger than `chunk_size`, we can not. Because we
    * might have to retry a blocked send later from sendbuf and that
    * would result in retry sends with a shrunken length. That is trouble. */
   if(Curl_bufq_is_empty(&data->req.sendbuf) &&
@@ -384,14 +394,20 @@ CURLcode Curl_req_send(struct Curl_easy *data, struct dynbuf *req,
      (blen <= data->req.sendbuf.chunk_size)) {
     data->req.eos_read = TRUE;
     result = xfer_send(data, buf, blen, blen, &nwritten);
-    if(result)
-      return result;
+    if(result) {
+      if(result == CURLE_AGAIN) {
+        nwritten = 0;
+        result = CURLE_OK;
+      }
+      else
+        goto out;
+    }
     buf += nwritten;
     blen -= nwritten;
     if(!blen) {
       result = req_set_upload_done(data);
       if(result)
-        return result;
+        goto out;
     }
   }
 
@@ -400,12 +416,12 @@ CURLcode Curl_req_send(struct Curl_easy *data, struct dynbuf *req,
      * request in one go. Buffer the remainder and try to add as much
      * body bytes as room is left in the buffer. Then flush. */
     result = req_send_buffer_add(data, buf, blen, blen);
-    if(result)
-      return result;
-
-    return Curl_req_send_more(data);
+    if(!result)
+      result = Curl_req_send_more(data);
   }
-  return CURLE_OK;
+
+out:
+  return result;
 }
 
 bool Curl_req_sendbuf_empty(struct Curl_easy *data)
@@ -416,22 +432,22 @@ bool Curl_req_sendbuf_empty(struct Curl_easy *data)
 bool Curl_req_want_send(struct Curl_easy *data)
 {
   /* Not done and upload not blocked and either one of
-   * - KEEP_SEND
+   * - REQ_IO_SEND
    * - request has buffered data to send
    * - connection has pending data to send */
   return !data->req.done &&
          !Curl_rlimit_is_blocked(&data->progress.ul.rlimit) &&
-         ((data->req.keepon & KEEP_SEND) ||
+         (CURL_REQ_WANT_SEND(data) ||
           !Curl_req_sendbuf_empty(data) ||
           Curl_xfer_needs_flush(data));
 }
 
 bool Curl_req_want_recv(struct Curl_easy *data)
 {
-  /* Not done and download not blocked and KEEP_RECV */
+  /* Not done and download not blocked and want RECV */
   return !data->req.done &&
          !Curl_rlimit_is_blocked(&data->progress.dl.rlimit) &&
-         (data->req.keepon & KEEP_RECV);
+         CURL_REQ_WANT_RECV(data);
 }
 
 bool Curl_req_done_sending(struct Curl_easy *data)
@@ -467,7 +483,7 @@ CURLcode Curl_req_abort_sending(struct Curl_easy *data)
   if(!data->req.upload_done) {
     Curl_bufq_reset(&data->req.sendbuf);
     data->req.upload_aborted = TRUE;
-    data->req.keepon &= ~KEEP_SEND;
+    CURL_REQ_CLEAR_SEND(data);
     return req_set_upload_done(data);
   }
   return CURLE_OK;
@@ -479,8 +495,8 @@ CURLcode Curl_req_stop_send_recv(struct Curl_easy *data)
    * We might still be paused on receive client writes though, so
    * keep those bits around. */
   CURLcode result = CURLE_OK;
-  if(data->req.keepon & KEEP_SEND)
+  if(CURL_REQ_WANT_SEND(data))
     result = Curl_req_abort_sending(data);
-  data->req.keepon &= ~(KEEP_RECV | KEEP_SEND);
+  CURL_REQ_CLEAR_IO(data);
   return result;
 }

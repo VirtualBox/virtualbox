@@ -24,9 +24,9 @@
 
 /* Base64 encoding/decoding */
 
-#include "../curl_setup.h"
+#include "curl_setup.h"
 
-#include "base64.h"
+#include "curlx/base64.h"
 
 /* ---- Base64 Encoding/Decoding Table --- */
 const char curlx_base64encdec[] =
@@ -37,12 +37,39 @@ const char curlx_base64encdec[] =
 static const char base64url[] =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-static const unsigned char decodetable[] = {
-  62,  255, 255, 255, 63,  52,  53, 54, 55, 56, 57, 58, 59, 60, 61, 255,
-  255, 255, 255, 255, 255, 255, 0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
-  10,  11,  12,  13,  14,  15,  16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
-  255, 255, 255, 255, 255, 255, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
-  36,  37,  38,  39,  40,  41,  42, 43, 44, 45, 46, 47, 48, 49, 50, 51
+static const unsigned char decodetable[256] = {
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 62,   0xff, 0xff, 0xff, 63,
+  52,   53,   54,   55,   56,   57,   58,   59,
+  60,   61,   0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0,    1,    2,    3,    4,    5,    6,
+  7,    8,    9,    10,   11,   12,   13,   14,
+  15,   16,   17,   18,   19,   20,   21,   22,
+  23,   24,   25,   0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 26,   27,   28,   29,   30,   31,   32,
+  33,   34,   35,   36,   37,   38,   39,   40,
+  41,   42,   43,   44,   45,   46,   47,   48,
+  49,   50,   51,   0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
 };
 /*
  * curlx_base64_decode()
@@ -56,7 +83,7 @@ static const unsigned char decodetable[] = {
  *
  * When decoded data length is 0, returns NULL in *outptr.
  *
- * @unittest: 1302
+ * @unittest 1302
  */
 CURLcode curlx_base64_decode(const char *src,
                              uint8_t **outptr, size_t *outlen)
@@ -69,7 +96,6 @@ CURLcode curlx_base64_decode(const char *src,
   size_t rawlen = 0;
   unsigned char *pos;
   unsigned char *newstr;
-  unsigned char lookup[256];
 
   *outptr = NULL;
   *outlen = 0;
@@ -102,25 +128,19 @@ CURLcode curlx_base64_decode(const char *src,
 
   pos = newstr;
 
-  memset(lookup, 0xff, sizeof(lookup));
-  memcpy(&lookup['+'], decodetable, sizeof(decodetable));
-
   /* Decode the complete quantums first */
   for(i = 0; i < fullQuantums; i++) {
-    unsigned char val;
-    unsigned int x = 0;
-    int j;
-
-    for(j = 0; j < 4; j++) {
-      val = lookup[(unsigned char)*src++];
-      if(val == 0xff) /* bad symbol */
-        goto bad;
-      x = (x << 6) | val;
-    }
-    pos[2] = x & 0xff;
-    pos[1] = (x >> 8) & 0xff;
-    pos[0] = (x >> 16) & 0xff;
+    unsigned char v0 = decodetable[(unsigned char)src[0]];
+    unsigned char v1 = decodetable[(unsigned char)src[1]];
+    unsigned char v2 = decodetable[(unsigned char)src[2]];
+    unsigned char v3 = decodetable[(unsigned char)src[3]];
+    if((v0 | v1 | v2 | v3) & 0x80)
+      goto bad;
+    pos[0] = (unsigned char)((v0 << 2) | (v1 >> 4));
+    pos[1] = (unsigned char)((v1 << 4) | (v2 >> 2));
+    pos[2] = (unsigned char)((v2 << 6) | v3);
     pos += 3;
+    src += 4;
   }
   if(padding) {
     /* this means either 8 or 16 bits output */
@@ -137,19 +157,19 @@ CURLcode curlx_base64_decode(const char *src,
           goto bad;
       }
       else {
-        val = lookup[(unsigned char)*src++];
+        val = decodetable[(unsigned char)*src++];
         if(val == 0xff) /* bad symbol */
           goto bad;
         x = (x << 6) | val;
       }
     }
     if(padding == 1)
-      pos[1] = (x >> 8) & 0xff;
-    pos[0] = (x >> 16) & 0xff;
+      pos[1] = (unsigned char)((x >> 8) & 0xff);
+    pos[0] = (unsigned char)((x >> 16) & 0xff);
     pos += 3 - padding;
   }
 
-  /* Zero terminate */
+  /* null-terminate */
   *pos = '\0';
 
   /* Return the decoded data */
@@ -182,15 +202,20 @@ static CURLcode base64_encode(const char *table64,
   if(insize > CURL_MAX_BASE64_INPUT)
     return CURLE_TOO_LARGE;
 
-  base64data = output = curlx_malloc((insize + 2) / 3 * 4 + 1);
+  base64data = output = curlx_malloc(((insize + 2) / 3 * 4) + 1);
   if(!output)
     return CURLE_OUT_OF_MEMORY;
 
   while(insize >= 3) {
-    *output++ = table64[in[0] >> 2];
-    *output++ = table64[((in[0] & 0x03) << 4) | (in[1] >> 4)];
-    *output++ = table64[((in[1] & 0x0F) << 2) | ((in[2] & 0xC0) >> 6)];
-    *output++ = table64[in[2] & 0x3F];
+    /* Load all three input bytes before storing output, avoiding reloads when
+       the compiler cannot rule out aliasing. Extract four 6-bit indices from
+       the packed value; byte-wise loads avoid alignment and endian issues. */
+    uint32_t bits = ((uint32_t)in[0] << 16) |
+      ((uint32_t)in[1] << 8) | in[2];
+    *output++ = table64[bits >> 18];
+    *output++ = table64[(bits >> 12) & 0x3F];
+    *output++ = table64[(bits >> 6) & 0x3F];
+    *output++ = table64[bits & 0x3F];
     insize -= 3;
     in += 3;
   }
@@ -213,7 +238,7 @@ static CURLcode base64_encode(const char *table64,
     }
   }
 
-  /* Zero terminate */
+  /* null-terminate */
   *output = '\0';
 
   /* Return the pointer to the new data (allocated memory) */
@@ -236,7 +261,7 @@ static CURLcode base64_encode(const char *table64,
  * Returns CURLE_OK on success, otherwise specific error code. Function
  * output shall not be considered valid unless CURLE_OK is returned.
  *
- * @unittest: 1302
+ * @unittest 1302
  */
 CURLcode curlx_base64_encode(const uint8_t *inputbuff, size_t insize,
                              char **outptr, size_t *outlen)
@@ -258,7 +283,7 @@ CURLcode curlx_base64_encode(const uint8_t *inputbuff, size_t insize,
  * Returns CURLE_OK on success, otherwise specific error code. Function
  * output shall not be considered valid unless CURLE_OK is returned.
  *
- * @unittest: 1302
+ * @unittest 1302
  */
 CURLcode curlx_base64url_encode(const uint8_t *inputbuff, size_t insize,
                                 char **outptr, size_t *outlen)

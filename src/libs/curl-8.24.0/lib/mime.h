@@ -25,6 +25,8 @@
  ***************************************************************************/
 #include "curl_setup.h"
 
+struct Curl_frzn_strs;
+
 #define MIME_BOUNDARY_DASHES            24  /* leading boundary dashes */
 #define MIME_RAND_BOUNDARY_CHARS        22  /* Nb. of random boundary chars. */
 #define MAX_ENCODED_LINE_LENGTH         76  /* Maximum encoded line length. */
@@ -91,6 +93,7 @@ struct mime_state {
   enum mimestate state;       /* Current state token. */
   void *ptr;                  /* State-dependent pointer. */
   curl_off_t offset;          /* State-dependent offset. */
+  size_t idx;                 /* State-dependent index. */
 };
 
 /* Boundary string length. */
@@ -118,7 +121,7 @@ struct curl_mimepart {
   void *arg;                       /* Argument to callback functions. */
   FILE *fp;                        /* File pointer. */
   struct curl_slist *curlheaders;  /* Part headers. */
-  struct curl_slist *userheaders;  /* Part headers. */
+  struct Curl_frzn_strs *userheaders;  /* Part headers. */
   char *mimetype;                  /* Part mime type. */
   char *filename;                  /* Remote filename. */
   char *name;                      /* Data name. */
@@ -160,15 +163,18 @@ const char *Curl_mime_contenttype(const char *filename);
  */
 CURLcode Curl_creader_set_mime(struct Curl_easy *data, curl_mimepart *part);
 
-#else
-/* if disabled */
+CURLcode Curl_mime_frzn_headers(curl_mimepart *part,
+                                struct Curl_frzn_strs *headers);
+
+#else /* if disabled */
 #define Curl_mime_initpart(x)
 #define Curl_mime_cleanpart(x)
 #define Curl_mime_duppart(x, y, z) CURLE_OK /* Nothing to duplicate. Succeed */
 #define Curl_mime_set_subparts(a, b, c)          CURLE_NOT_BUILT_IN
 #define Curl_mime_prepare_headers(a, b, c, d, e) CURLE_NOT_BUILT_IN
 #define Curl_mime_read                           NULL
-#define Curl_creader_set_mime(x, y)              ((void)x, CURLE_NOT_BUILT_IN)
+#define Curl_creader_set_mime(x, y) ((void)(x), CURLE_NOT_BUILT_IN)
+#define Curl_mime_frzn_headers(x, y)             CURLE_NOT_BUILT_IN
 #endif
 
 #endif /* HEADER_CURL_MIME_H */
