@@ -2087,9 +2087,12 @@ auto read_uint_buf_addr(
     if (oob) {
       *oob = is_oob;
     };
-    auto final_index = ctx.builder.CreateSelect(is_oob, _bound, index);
-    co_return ctx.builder.CreateGEP(
-      ctx.types._int, co_yield handle(nullptr), {final_index}
+    // drop out-of-bounds writes and atomics, like D3D11 requires
+    auto addr = ctx.builder.CreateGEP(
+      ctx.types._int, co_yield handle(nullptr), {index}
+    );
+    co_return ctx.builder.CreateSelect(
+      is_oob, llvm::Constant::getNullValue(addr->getType()), addr
     );
   }
   // can't be even oob at 0?
@@ -2145,6 +2148,57 @@ auto read_uint_buf_addr(
   }
   co_return co_yield handle(nullptr);
 }
+
+/**
+load `read_components` uints starting at `index` from a raw/structured buffer,
+checking each component against the end of the view: out-of-bounds components
+read as 0
+*/
+template <typename Operand>
+auto load_from_buf(Operand res, pvalue index, uint32_t read_components)
+  -> IRValue {
+  auto ctx = co_yield get_context();
+  pvalue vec = llvm::UndefValue::get(ctx.types._int4);
+  for (uint32_t i = 0; i < read_components; i++) {
+    pvalue oob = nullptr;
+    auto ptr = co_yield read_uint_buf_addr(
+      res, ctx.builder.CreateAdd(index, ctx.builder.getInt32(i)), &oob
+    );
+    bool is_volatile =
+      cast<llvm::PointerType>(ptr->getType())->getAddressSpace() != 2;
+    vec = ctx.builder.CreateInsertElement(
+      vec,
+      ctx.builder.CreateSelect(
+        oob, ctx.builder.getInt32(0),
+        ctx.builder.CreateLoad(ctx.types._int, ptr, is_volatile)
+      ),
+      i
+    );
+  }
+  co_return vec;
+};
+
+/**
+store `written_components` uints starting at `index` to a raw/structured UAV,
+checking each component against the end of the view: out-of-bounds components
+are dropped
+*/
+auto store_to_uav_buf(
+  AtomicDstOperandUAV uav, pvalue index, uint32_t written_components,
+  pvalue ivec4_to_write
+) -> IREffect {
+  auto ctx = co_yield get_context();
+  for (uint32_t i = 0; i < written_components; i++) {
+    auto ptr = co_yield read_uint_buf_addr(
+      uav, ctx.builder.CreateAdd(index, ctx.builder.getInt32(i))
+    );
+    ctx.builder.CreateStore(
+      ctx.builder.CreateExtractElement(ivec4_to_write, i), ptr,
+      cast<llvm::PointerType>(ptr->getType())->getAddressSpace() != 2
+    );
+  }
+  co_return {};
+};
 
 auto read_atomic_index(AtomicOperandTGSM tgsm, pvalue vec4) -> IRValue {
   auto ctx = co_yield get_context();
@@ -3228,23 +3282,18 @@ llvm::Expected<llvm::BasicBlock *> convert_basicblocks(
                   return make_effect_bind([=](struct context ctx) -> IREffect {
                     auto& [stride, __, _] =
                       ctx.resource.srv_buf_range_map[srv.range_id];
-                    pvalue oob = nullptr;
                     co_return co_yield store_dst_op<false>(
                       load.dst,
-                      load_from_uint_bufptr(
-                        co_yield read_uint_buf_addr(
-                          srv,
-                          co_yield calc_uint_ptr_index(
-                            stride, load.src_address, load.src_byte_offset
-                          ),
-                          &oob
+                      load_from_buf(
+                        srv,
+                        co_yield calc_uint_ptr_index(
+                          stride, load.src_address, load.src_byte_offset
                         ),
                         std::max(
                           {srv.read_swizzle.x, srv.read_swizzle.y,
                            srv.read_swizzle.z, srv.read_swizzle.w}
                         ) +
-                          1,
-                        oob
+                          1
                       ) >>= swizzle(srv.read_swizzle)
                     );
                   });
@@ -3253,23 +3302,18 @@ llvm::Expected<llvm::BasicBlock *> convert_basicblocks(
                   return make_effect_bind([=](struct context ctx) -> IREffect {
                     auto &[stride, __, _] =
                       ctx.resource.uav_buf_range_map[uav.range_id];
-                    pvalue oob = nullptr;
                     co_return co_yield store_dst_op<false>(
                       load.dst,
-                      load_from_uint_bufptr(
-                        co_yield read_uint_buf_addr(
-                          uav,
-                          co_yield calc_uint_ptr_index(
-                            stride, load.src_address, load.src_byte_offset
-                          ),
-                          &oob
+                      load_from_buf(
+                        uav,
+                        co_yield calc_uint_ptr_index(
+                          stride, load.src_address, load.src_byte_offset
                         ),
                         std::max(
                           {uav.read_swizzle.x, uav.read_swizzle.y,
                            uav.read_swizzle.z, uav.read_swizzle.w}
                         ) +
-                          1,
-                        oob
+                          1
                       ) >>= swizzle(uav.read_swizzle)
                     );
                   });
@@ -3299,11 +3343,10 @@ llvm::Expected<llvm::BasicBlock *> convert_basicblocks(
                   return make_effect_bind([=](struct context ctx) -> IREffect {
                     auto& [stride, __, _] =
                       ctx.resource.uav_buf_range_map[uav.range_id];
-                    co_return co_yield store_to_uint_bufptr(
-                      co_yield read_uint_buf_addr(
-                        uav, co_yield calc_uint_ptr_index(
-                               stride, store.dst_address, store.dst_byte_offset
-                             )
+                    co_return co_yield store_to_uav_buf(
+                      uav,
+                      co_yield calc_uint_ptr_index(
+                        stride, store.dst_address, store.dst_byte_offset
                       ),
                       mask_to_linear_components_num(uav.mask),
                       co_yield load_src_op<false>(store.src)
@@ -3337,44 +3380,34 @@ llvm::Expected<llvm::BasicBlock *> convert_basicblocks(
                 },
                 [&](SrcOperandResource srv) {
                   return make_effect_bind([=](struct context ctx) -> IREffect {
-                    pvalue oob = nullptr;
                     co_return co_yield store_dst_op<false>(
-                      load.dst, load_from_uint_bufptr(
-                                  co_yield read_uint_buf_addr(
-                                    srv,
-                                    co_yield calc_uint_ptr_index(
-                                      0, 0, load.src_byte_offset
-                                    ),
-                                    &oob
+                      load.dst, load_from_buf(
+                                  srv,
+                                  co_yield calc_uint_ptr_index(
+                                    0, 0, load.src_byte_offset
                                   ),
                                   std::max(
                                     {srv.read_swizzle.x, srv.read_swizzle.y,
                                      srv.read_swizzle.z, srv.read_swizzle.w}
                                   ) +
-                                    1,
-                                  oob
+                                    1
                                 ) >>= swizzle(srv.read_swizzle)
                     );
                   });
                 },
                 [&](SrcOperandUAV uav) {
                   return make_effect_bind([=](struct context ctx) -> IREffect {
-                    pvalue oob = nullptr;
                     co_return co_yield store_dst_op<false>(
-                      load.dst, load_from_uint_bufptr(
-                                  co_yield read_uint_buf_addr(
-                                    uav,
-                                    co_yield calc_uint_ptr_index(
-                                      0, 0, load.src_byte_offset
-                                    ),
-                                    &oob
+                      load.dst, load_from_buf(
+                                  uav,
+                                  co_yield calc_uint_ptr_index(
+                                    0, 0, load.src_byte_offset
                                   ),
                                   std::max(
                                     {uav.read_swizzle.x, uav.read_swizzle.y,
                                      uav.read_swizzle.z, uav.read_swizzle.w}
                                   ) +
-                                    1,
-                                  oob
+                                    1
                                 ) >>= swizzle(uav.read_swizzle)
                     );
                   });
@@ -3399,12 +3432,8 @@ llvm::Expected<llvm::BasicBlock *> convert_basicblocks(
                 },
                 [&](AtomicDstOperandUAV uav) {
                   return make_effect_bind([=](struct context ctx) -> IREffect {
-                    co_return co_yield store_to_uint_bufptr(
-                      co_yield read_uint_buf_addr(
-                        uav, co_yield calc_uint_ptr_index(
-                               0, 0, store.dst_byte_offset
-                             )
-                      ),
+                    co_return co_yield store_to_uav_buf(
+                      uav, co_yield calc_uint_ptr_index(0, 0, store.dst_byte_offset),
                       mask_to_linear_components_num(uav.mask),
                       co_yield load_src_op<false>(store.src)
                     );
