@@ -1403,8 +1403,10 @@ static int pgmShwSyncLongModePDPtr(PVMCPUCC pVCpu, RTGCPTR64 GCPtr, X86PGPAEUINT
         PGMPOOLKIND enmKind;
         if (fNestedPagingOrNoGstPaging)
         {
-            /* AMD-V nested paging or real/protected mode without paging */
-            GCPdPt  = GCPtr & ~(RT_BIT_64(iPdPt << X86_PDPT_SHIFT) - 1);
+            /* AMD-V nested paging or real/protected mode without paging.
+             * The 1 GB aligned base is required, pgmPoolTrackDerefPDPae() uses it
+             * to calculate the guest address of 2 MB PDEs. */
+            GCPdPt  = GCPtr & ~(RT_BIT_64(X86_PDPT_SHIFT) - 1);
             enmKind = PGMPOOLKIND_64BIT_PD_FOR_PHYS;
         }
         else
