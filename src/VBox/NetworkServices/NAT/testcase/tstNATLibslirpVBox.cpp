@@ -295,6 +295,174 @@ static void tstVBoxAbi(void)
 }
 
 
+/**
+ * Computes the IPv6 upper-layer checksum of a payload (RFC 8200, section 8.1).
+ */
+static uint16_t tstIPv6Checksum(PCRTNETIPV6 pIp6, void const *pvPayload, uint16_t cbPayload)
+{
+    bool     fOdd = false;
+    uint32_t uSum = RTNetIPv6PseudoChecksumBits(&pIp6->ip6_src, &pIp6->ip6_dst, pIp6->ip6_nxt, cbPayload);
+    uSum = RTNetIPv4AddDataChecksum(pvPayload, cbPayload, uSum, &fOdd);
+    return RTNetIPv4FinalizeChecksum(uSum);
+}
+
+
+/**
+ * Fills in the Ethernet and IPv6 headers of a frame sent by the guest.
+ *
+ * @returns Pointer to the IPv6 header, the payload follows it.
+ */
+static PRTNETIPV6 tstInitIPv6Frame(uint8_t *pbFrame, PCRTMAC pDstMac, PCRTMAC pSrcMac, const char *pszSrcAddr,
+                                   const char *pszDstAddr, uint8_t bProtocol, uint8_t cHopLimit, uint16_t cbPayload)
+{
+    PRTNETETHERHDR pEth = (PRTNETETHERHDR)pbFrame;
+    pEth->DstMac    = *pDstMac;
+    pEth->SrcMac    = *pSrcMac;
+    pEth->EtherType = RT_H2N_U16(RTNET_ETHERTYPE_IPV6);
+
+    PRTNETIPV6 pIp6 = (PRTNETIPV6)(pEth + 1);
+    pIp6->ip6_vfc  = RT_H2N_U32_C(UINT32_C(0x60000000));
+    pIp6->ip6_plen = RT_H2N_U16(cbPayload);
+    pIp6->ip6_nxt  = bProtocol;
+    pIp6->ip6_hlim = cHopLimit;
+    struct in6_addr const SrcAddr = tstParseIPv6(pszSrcAddr);
+    struct in6_addr const DstAddr = tstParseIPv6(pszDstAddr);
+    memcpy(&pIp6->ip6_src, &SrcAddr, sizeof(SrcAddr));
+    memcpy(&pIp6->ip6_dst, &DstAddr, sizeof(DstAddr));
+    return pIp6;
+}
+
+
+/**
+ * The DNS servers in a DHCPv6 reply must fit into the interface MTU, even if
+ * the host has more of them.
+ */
+static void tstDhcpv6DnsServers(void)
+{
+    RTTestISub("Data path: DHCPv6 reply with many host DNS servers");
+
+    uint32_t const   cbMtu         = 1500;
+    size_t const     cNameservers  = 100; /* 1600 bytes, more than fit */
+    struct in6_addr *paNameservers = (struct in6_addr *)RTMemAllocZ(cNameservers * sizeof(struct in6_addr));
+    RTTESTI_CHECK_RETV(paNameservers);
+    for (size_t i = 0; i < cNameservers; i++)
+    {
+        paNameservers[i] = tstParseIPv6("2001:db8::");
+        paNameservers[i].s6_addr[14] = (uint8_t)((i + 1) >> 8);
+        paNameservers[i].s6_addr[15] = (uint8_t)(i + 1);
+    }
+
+    SlirpConfig Cfg;
+    RT_ZERO(Cfg);
+    Cfg.version              = SLIRP_CONFIG_VERSION_MAX;
+    Cfg.in_enabled           = true;
+    Cfg.vnetwork             = tstParseIPv4("10.0.2.0");
+    Cfg.vnetmask             = tstParseIPv4("255.255.255.0");
+    Cfg.vhost                = tstParseIPv4("10.0.2.2");
+    Cfg.vdhcp_start          = tstParseIPv4("10.0.2.15");
+    Cfg.vnameserver          = tstParseIPv4("10.0.2.3");
+    Cfg.in6_enabled          = true;
+    Cfg.vprefix_addr6        = tstParseIPv6("fec0::");
+    Cfg.vprefix_len          = 64;
+    Cfg.vhost6               = tstParseIPv6("fec0::2");
+    Cfg.vnameserver6         = tstParseIPv6("fec0::3");
+    Cfg.if_mtu               = cbMtu;
+    Cfg.if_mru               = cbMtu;
+    Cfg.if_mtu_v6            = cbMtu;
+    Cfg.if_mru_v6            = cbMtu;
+    Cfg.aIPv6RealNameservers = paNameservers; /* libslirp takes ownership */
+    Cfg.cIPv6RealNameservers = cNameservers;
+
+    SlirpCb Cb;
+    RT_ZERO(Cb);
+    Cb.send_packet  = tstSendPacket;
+    Cb.guest_error  = tstGuestError;
+    Cb.clock_get_ns = tstClockGetNs;
+    Cb.timer_new    = tstTimerNew;
+    Cb.timer_free   = tstTimerFree;
+    Cb.timer_mod    = tstTimerMod;
+
+    TSTNATOUTPUT Output;
+    RT_ZERO(Output);
+    Slirp *pSlirp = slirp_new(&Cfg, &Cb, &Output);
+    if (!pSlirp)
+    {
+        RTTestIFailed("slirp_new failed");
+        RTMemFree(paNameservers);
+        return;
+    }
+
+    RTMAC const GuestMac = { { 0x08, 0x00, 0x27, 0x12, 0x34, 0x56 } };
+    const char * const pszGuestAddr = "fe80::a00:27ff:fe12:3456";
+
+    /* A router solicitation first, so that libslirp knows the guest's link-local address. */
+    RTMAC const AllRoutersMac = { { 0x33, 0x33, 0x00, 0x00, 0x00, 0x02 } };
+    uint8_t     abRs[sizeof(RTNETETHERHDR) + sizeof(RTNETIPV6) + 8];
+    RT_ZERO(abRs);
+    PRTNETIPV6 pIp6 = tstInitIPv6Frame(abRs, &AllRoutersMac, &GuestMac, pszGuestAddr, "ff02::2",
+                                       RTNETIPV6_PROT_ICMPV6, 255, 8);
+    uint8_t *pbIcmp6 = (uint8_t *)(pIp6 + 1);
+    pbIcmp6[0] = 133; /* router solicitation */
+    uint16_t const uIcmp6Sum = tstIPv6Checksum(pIp6, pbIcmp6, 8);
+    memcpy(&pbIcmp6[2], &uIcmp6Sum, sizeof(uIcmp6Sum));
+    slirp_input(pSlirp, abRs, sizeof(abRs));
+    RTTESTI_CHECK_MSG(Output.cFrames > 0, ("No router advertisement returned"));
+
+    /* Information-request asking for the DNS servers (option request option with OPTION_DNS_SERVERS). */
+    static uint8_t const s_abInfoRequest[] = { 11, 0x12, 0x34, 0x56,   0, 6, 0, 2, 0, 23 };
+    RTMAC const AllDhcpMac = { { 0x33, 0x33, 0x00, 0x01, 0x00, 0x02 } };
+    uint8_t     abRequest[sizeof(RTNETETHERHDR) + sizeof(RTNETIPV6) + sizeof(RTNETUDP) + sizeof(s_abInfoRequest)];
+    RT_ZERO(abRequest);
+    uint16_t const cbUdp = sizeof(RTNETUDP) + sizeof(s_abInfoRequest);
+    pIp6 = tstInitIPv6Frame(abRequest, &AllDhcpMac, &GuestMac, pszGuestAddr, "ff02::1:2", RTNETIPV4_PROT_UDP, 1, cbUdp);
+    PRTNETUDP pUdp = (PRTNETUDP)(pIp6 + 1);
+    pUdp->uh_sport = RT_H2N_U16_C(546);
+    pUdp->uh_dport = RT_H2N_U16_C(547);
+    pUdp->uh_ulen  = RT_H2N_U16(cbUdp);
+    memcpy(pUdp + 1, s_abInfoRequest, sizeof(s_abInfoRequest));
+    pUdp->uh_sum   = tstIPv6Checksum(pIp6, pUdp, cbUdp);
+
+    RT_ZERO(Output);
+    slirp_input(pSlirp, abRequest, sizeof(abRequest));
+    RTTESTI_CHECK_MSG(Output.cFrames == 1, ("cFrames=%u", Output.cFrames));
+
+    /* The reply must fit into the MTU, and so must its DNS server option, which must hold whole addresses. */
+    size_t const cbHdrs = sizeof(RTNETETHERHDR) + sizeof(RTNETIPV6) + sizeof(RTNETUDP);
+    RTTESTI_CHECK_MSG(Output.cbFrame <= sizeof(RTNETETHERHDR) + cbMtu,
+                      ("The DHCPv6 reply is larger than the MTU: %zu bytes", Output.cbFrame));
+    if (   Output.cFrames == 1
+        && Output.cbFrame > cbHdrs + 4
+        && Output.cbFrame <= sizeof(RTNETETHERHDR) + cbMtu)
+    {
+        PCRTNETUDP     pReplyUdp = (PCRTNETUDP)&Output.abFrame[sizeof(RTNETETHERHDR) + sizeof(RTNETIPV6)];
+        uint8_t const *pbReply   = &Output.abFrame[cbHdrs];
+        size_t const   cbReply   = Output.cbFrame - cbHdrs;
+        RTTESTI_CHECK(pReplyUdp->uh_dport == RT_H2N_U16_C(546));
+        RTTESTI_CHECK(RT_N2H_U16(pReplyUdp->uh_ulen) == cbReply + sizeof(RTNETUDP));
+        RTTESTI_CHECK(pbReply[0] == 7 /* reply */);
+
+        bool fFound = false;
+        for (size_t off = 4; off + 4 <= cbReply; )
+        {
+            uint16_t const uOption = RT_MAKE_U16(pbReply[off + 1], pbReply[off]);
+            uint16_t const cbOpt   = RT_MAKE_U16(pbReply[off + 3], pbReply[off + 2]);
+            RTTESTI_CHECK_MSG_BREAK(off + 4 + cbOpt <= cbReply, ("Option %u overflows the reply", uOption));
+            if (uOption == 23 /* OPTION_DNS_SERVERS */)
+            {
+                fFound = true;
+                RTTESTI_CHECK_MSG(cbOpt >= 16 && cbOpt % 16 == 0, ("cbOpt=%u", cbOpt));
+                RTTESTI_CHECK_MSG(cbOpt < cNameservers * 16, ("cbOpt=%u", cbOpt));
+                RTTESTI_CHECK(memcmp(&pbReply[off + 4], &paNameservers[0], 16) == 0);
+            }
+            off += 4 + cbOpt;
+        }
+        RTTESTI_CHECK_MSG(fFound, ("No DNS server option in the DHCPv6 reply"));
+    }
+
+    slirp_cleanup(pSlirp);
+}
+
+
 int main(int argc, char **argv)
 {
     RT_NOREF(argc, argv);
@@ -306,6 +474,7 @@ int main(int argc, char **argv)
     RTTestBanner(hTest);
 
     tstVBoxAbi();
+    tstDhcpv6DnsServers();
 
     return RTTestSummaryAndDestroy(hTest);
 }
