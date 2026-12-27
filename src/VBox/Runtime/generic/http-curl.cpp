@@ -152,6 +152,9 @@ typedef struct RTHTTPINTERNAL
     uint32_t            u32Magic;
     /** cURL handle. */
     CURL               *pCurl;
+    /** cURL multi handle that rtHttpPerform() performs the transfers with,
+     * created on first use. */
+    CURLM              *pMulti;
     /** The last response code. */
     long                lLastResp;
     /** Custom headers (PRTHTTPHEADER).
@@ -318,6 +321,9 @@ typedef void             (* PFNLIBPROXYFACTORYFREEPROXIES)(char **);
 # define RTHTTP_MAX_MEM_DOWNLOAD_SIZE       (UINT32_C(32)*_1M - 1)
 #endif
 
+/** How often rtHttpPerform() checks for RTHttpAbort(), in milliseconds. */
+#define RTHTTP_ABORT_POLL_MS    250
+
 /** Checks whether a cURL return code indicates success. */
 #define CURL_SUCCESS(rcCurl)    RT_LIKELY(rcCurl == CURLE_OK)
 /** Checks whether a cURL return code indicates failure. */
@@ -472,6 +478,11 @@ RTR3DECL(int) RTHttpDestroy(RTHTTP hHttp)
 
     pThis->u32Magic = RTHTTP_MAGIC_DEAD;
 
+    if (pThis->pMulti)
+    {
+        curl_multi_cleanup(pThis->pMulti);
+        pThis->pMulti = NULL;
+    }
     curl_easy_cleanup(pThis->pCurl);
     pThis->pCurl = NULL;
 
@@ -3038,6 +3049,66 @@ static void rtHttpResetState(PRTHTTPINTERNAL pThis)
 
 
 /**
+ * Performs the transfer, like curl_easy_perform(), but also stops it when
+ * RTHttpAbort() is called.
+ *
+ * Since curl 8.20.0, libcurl calls the progress callback only once the
+ * connection is set up, so rtHttpProgress() cannot abort a transfer while the
+ * TCP connect, the TLS handshake or the greeting of an FTP server is still
+ * pending.  So the transfer is driven by a multi handle here, and the abort
+ * flag is checked at least every RTHTTP_ABORT_POLL_MS.
+ *
+ * @returns cURL status code, CURLE_ABORTED_BY_CALLBACK if aborted.
+ * @param   pThis       HTTP client instance.
+ */
+static CURLcode rtHttpPerform(PRTHTTPINTERNAL pThis)
+{
+    if (!pThis->pMulti)
+    {
+        pThis->pMulti = curl_multi_init();
+        if (!pThis->pMulti)
+            return CURLE_OUT_OF_MEMORY;
+    }
+
+    CURLMcode rcMulti = curl_multi_add_handle(pThis->pMulti, pThis->pCurl);
+    if (rcMulti != CURLM_OK)
+        return rcMulti == CURLM_OUT_OF_MEMORY ? CURLE_OUT_OF_MEMORY : CURLE_FAILED_INIT;
+
+    CURLcode rcCurl   = CURLE_OK;
+    int      cRunning = 0;
+    rcMulti = curl_multi_perform(pThis->pMulti, &cRunning);
+    while (rcMulti == CURLM_OK && cRunning > 0)
+    {
+        if (pThis->fAbort)
+        {
+            rcCurl = CURLE_ABORTED_BY_CALLBACK;
+            break;
+        }
+        rcMulti = curl_multi_poll(pThis->pMulti, NULL, 0, RTHTTP_ABORT_POLL_MS, NULL);
+        if (rcMulti == CURLM_OK)
+            rcMulti = curl_multi_perform(pThis->pMulti, &cRunning);
+    }
+
+    if (rcCurl == CURLE_OK)
+    {
+        if (rcMulti == CURLM_OK)
+        {
+            int      cMsgs;
+            CURLMsg *pMsg;
+            while ((pMsg = curl_multi_info_read(pThis->pMulti, &cMsgs)) != NULL)
+                if (pMsg->msg == CURLMSG_DONE && pMsg->easy_handle == pThis->pCurl)
+                    rcCurl = pMsg->data.result;
+        }
+        else
+            rcCurl = rcMulti == CURLM_OUT_OF_MEMORY ? CURLE_OUT_OF_MEMORY : CURLE_FAILED_INIT;
+    }
+
+    curl_multi_remove_handle(pThis->pMulti, pThis->pCurl);
+    return rcCurl;
+}
+
+
+/**
  * Tries to determin uDownloadHttpStatus and cbDownloadContent.
  *
  * @param   pThis        HTTP client instance.
@@ -3428,7 +3499,7 @@ static int rtHttpGetToMem(RTHTTP hHttp, const char *pszUrl, bool fNoBody, uint8_
             /*
              * Perform the HTTP operation.
              */
-            rcCurl = curl_easy_perform(pThis->pCurl);
+            rcCurl = rtHttpPerform(pThis);
             rc = rtHttpGetCalcStatus(pThis, rcCurl, NULL);
             if (RT_SUCCESS(rc))
                 rc = pThis->rcOutput;
@@ -3569,7 +3640,7 @@ RTR3DECL(int) RTHttpGetFile(RTHTTP hHttp, const char *pszUrl, const char *pszDst
                 /*
                  * Perform the HTTP operation.
                  */
-                rcCurl = curl_easy_perform(pThis->pCurl);
+                rcCurl = rtHttpPerform(pThis);
                 rc = rtHttpGetCalcStatus(pThis, rcCurl, NULL);
                 if (RT_SUCCESS(rc))
                      rc = pThis->rcOutput;
@@ -3822,7 +3893,7 @@ RTR3DECL(int) RTHttpPerform(RTHTTP hHttp, const char *pszUrl, RTHTTPMETHOD enmMe
             /*
              * Perform the HTTP operation.
              */
-            rcCurl = curl_easy_perform(pThis->pCurl);
+            rcCurl = rtHttpPerform(pThis);
             rc = rtHttpGetCalcStatus(pThis, rcCurl, puHttpStatus);
             if (RT_SUCCESS(rc))
                 rc = pThis->rcOutput;

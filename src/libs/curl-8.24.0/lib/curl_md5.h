@@ -1,0 +1,107 @@
+#ifndef HEADER_CURL_MD5_H
+#define HEADER_CURL_MD5_H
+/***************************************************************************
+ *                                  _   _ ____  _
+ *  Project                     ___| | | |  _ \| |
+ *                             / __| | | | |_) | |
+ *                            | (__| |_| |  _ <| |___
+ *                             \___|\___/|_| \_\_____|
+ *
+ * Copyright (C) Daniel Stenberg, <daniel@haxx.se>, et al.
+ *
+ * This software is licensed as described in the file COPYING, which
+ * you should have received as part of this distribution. The terms
+ * are also available at https://curl.se/docs/copyright.html.
+ *
+ * You may opt to use, copy, modify, merge, publish, distribute and/or sell
+ * copies of the Software, and permit persons to whom the Software is
+ * furnished to do so, under the terms of the COPYING file.
+ *
+ * This software is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY
+ * KIND, either express or implied.
+ *
+ * SPDX-License-Identifier: curl
+ *
+ ***************************************************************************/
+#include "curl_setup.h"
+
+#ifndef CURL_DISABLE_DIGEST_AUTH
+
+/* Recommended order of crypto backends:
+   1. USE_OPENSSL
+   2. USE_WOLFSSL
+   3. USE_GNUTLS
+   4. USE_MBEDTLS
+   5. USE_RUSTLS (not supported)
+   6. __APPLE__
+   7. _WIN32
+ */
+
+#ifdef USE_OPENSSL
+#include <openssl/opensslconf.h>
+#ifndef OPENSSL_NO_MD5
+#define USE_OPENSSL_MD5
+#define CURL_HAVE_MD5
+#endif
+#endif
+
+#if !defined(CURL_HAVE_MD5) && defined(USE_WOLFSSL)
+#include <wolfssl/options.h>
+#ifndef NO_MD5
+#define USE_WOLFSSL_MD5
+#define CURL_HAVE_MD5
+#endif
+#endif
+
+#if !defined(CURL_HAVE_MD5) && defined(USE_GNUTLS)
+#define USE_GNUTLS_MD5
+#define CURL_HAVE_MD5
+#endif
+
+#if !defined(CURL_HAVE_MD5) && defined(USE_MBEDTLS)
+#include <mbedtls/version.h>
+#if MBEDTLS_VERSION_NUMBER < 0x03020000
+#error "mbedTLS 3.2.0 or greater required"
+#endif
+#include <psa/crypto_config.h>
+#if defined(PSA_WANT_ALG_MD5) && PSA_WANT_ALG_MD5
+#define USE_MBEDTLS_MD5
+#define CURL_HAVE_MD5
+#endif
+#endif
+
+#if !defined(CURL_HAVE_MD5) && \
+  (defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && \
+           __MAC_OS_X_VERSION_MAX_ALLOWED >= 1040 && \
+   defined(__MAC_OS_X_VERSION_MIN_REQUIRED) && \
+           __MAC_OS_X_VERSION_MIN_REQUIRED < 101500) || \
+  (defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && \
+           __IPHONE_OS_VERSION_MAX_ALLOWED >= 20000 && \
+   defined(__IPHONE_OS_VERSION_MIN_REQUIRED) && \
+           __IPHONE_OS_VERSION_MIN_REQUIRED < 130000)
+#define USE_APPLE_MD5
+#define CURL_HAVE_MD5
+#endif
+
+#if !defined(CURL_HAVE_MD5) && defined(_WIN32)
+#define USE_WIN32_MD5
+#define CURL_HAVE_MD5
+#endif
+
+#ifdef CURL_HAVE_MD5
+#include "curl_hmac.h"
+
+#define CURL_MD5_DIGEST_LEN 16
+
+extern const struct HMAC_params Curl_HMAC_MD5;
+
+CURLcode Curl_md5it(uint8_t *digest, const void *input, size_t input_len);
+
+void *Curl_MD5_init(void);
+CURLcode Curl_MD5_update(void *ctx, const void *input, size_t input_len);
+CURLcode Curl_MD5_final(void *ctx, uint8_t *digest);
+#endif /* CURL_HAVE_MD5 */
+
+#endif /* CURL_DISABLE_DIGEST_AUTH */
+
+#endif /* HEADER_CURL_MD5_H */
