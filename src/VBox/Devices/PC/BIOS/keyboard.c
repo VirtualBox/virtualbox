@@ -315,15 +315,16 @@ void BIOSCALL keyboard_init(void)
     while ((inb(0x64) & 0x02) && (--max>0)) outb(0x80, 0x40);
     if (max==0x0) keyboard_panic(40);
 
-    /* Wait for data */
-    max=0xffff;
-    while ( ((inb(0x64) & 0x01) == 0) && (--max>0) ) outb(0x80, 0x41);
-    if (max==0x0) keyboard_panic(41);
-
-    /* keyboard should return ACK */
-    if ((inb(0x60) != 0xfa)) {
-        keyboard_panic(995);
-    }
+    /* Wait for the ACK. The keyboard was scanning since the end of the reset, so
+     * a keystroke (typically the release of Ctrl-Alt-Del) may already be in the
+     * output buffer, ahead of the ACK. Discard everything else.
+     */
+    do {
+        /* Wait for data */
+        max=0xffff;
+        while ( ((inb(0x64) & 0x01) == 0) && (--max>0) ) outb(0x80, 0x41);
+        if (max==0x0) keyboard_panic(41);
+    } while (inb(0x60) != 0xfa);
 
     /* Write Keyboard Mode */
     outb(0x64, 0x60);

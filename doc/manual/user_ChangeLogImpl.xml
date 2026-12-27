@@ -121,6 +121,11 @@ Rules for adding a changelog entry to make them look more uniform:
         <para>placeholder</para>
       </listitem>
 
+      <listitem>
+        <para>BIOS: Fixed "Keyboard error:995" when a key was pressed or released
+          while the VM was restarting, for example after Ctrl-Alt-Del</para>
+      </listitem>
+
     </itemizedlist>
 
   </sect1>
