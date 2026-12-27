@@ -33,6 +33,12 @@ namespace dxvk {
     /// Clear thread-group shared memory to zero
     bool zeroInitWorkgroupMemory = false;
 
+#ifdef VBOX
+    /// Whether workgroup variables can be zero-initialized
+    /// with an initializer (shaderZeroInitializeWorkgroupMemory)
+    bool supportsZeroInitWorkgroupMemory = false;
+#endif
+
     /// Declare vertex positions as invariant
     bool invariantPosition = false;
 
