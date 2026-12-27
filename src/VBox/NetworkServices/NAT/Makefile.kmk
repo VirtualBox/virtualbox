@@ -68,7 +68,7 @@ VBoxNetNAT_DEFS     = \
 	$(if $(VBOX_WITH_INTNET_SERVICE_IN_R3_LOCALIPC),VBOX_WITH_INTNET_SERVICE_IN_R3_LOCALIPC,)
 VBoxNetNAT_DEFS.win = VBOX_COM_OUTOFPROC_MODULE
 VBoxNetNAT_INCS += \
-	$(PATH_ROOT)/src/libs/libslirp-4.9.5/include
+	$(PATH_ROOT)/src/libs/libslirp-4.9.9/include
 VBoxNetNAT_SOURCES = \
 	VBoxNetSlirpNAT.cpp \
 	../NetLib/IntNetIf.cpp \

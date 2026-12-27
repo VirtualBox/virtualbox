@@ -47,7 +47,7 @@ if defined(VBOX_WITH_TESTCASES) && defined(VBOX_WITH_INTNET_SERVICE_IN_R3_LOCALI
   	$(PATH_SUB_CURRENT) \
   	$(PATH_SUB_CURRENT)/../NetLib \
   	$(PATH_SUB_CURRENT)/../IntNetSwitch \
-  	$(PATH_ROOT)/src/libs/libslirp-4.9.5/include
+  	$(PATH_ROOT)/src/libs/libslirp-4.9.9/include
   tstVBoxNatGuestSide_SOURCES = \
   	tstVBoxNatGuestSide.cpp \
   	VBoxNetSlirpNATTest.cpp \

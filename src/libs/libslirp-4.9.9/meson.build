@@ -1,5 +1,5 @@
 project('libslirp', 'c',
-  version : '4.9.5',
+  version : '4.9.9',
   license : 'BSD-3-Clause',
   default_options : ['warning_level=1', 'c_std=gnu99'],
   meson_version : '>= 0.60',
@@ -277,3 +277,30 @@ libslirp_libdep = declare_dependency(
 meson.override_dependency('slirp', libslirp_libdep)
 
 subdir('fuzzing')
+
+icmpttltest = executable('icmpttltest', 'test/icmpttltest.c',
+  objects: lib.extract_all_objects(recursive: false),
+  c_args: cargs,
+  link_args: vflag,
+  include_directories: ['src'],
+  dependencies: libslirp_deps,
+)
+test('icmpttl', icmpttltest)
+
+gatewaydnstest = executable('gatewaydnstest', 'test/gatewaydnstest.c',
+  objects: lib.extract_all_objects(recursive: false),
+  c_args: cargs,
+  link_args: vflag,
+  include_directories: ['src'],
+  dependencies: libslirp_deps,
+)
+test('gatewaydns', gatewaydnstest)
+
+tftptest = executable('tftptest', 'test/tftptest.c',
+  objects: lib.extract_all_objects(recursive: false),
+  c_args: cargs,
+  link_args: vflag,
+  include_directories: ['src'],
+  dependencies: libslirp_deps,
+)
+test('tftp', tftptest)
