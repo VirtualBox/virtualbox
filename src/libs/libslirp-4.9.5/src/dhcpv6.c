@@ -226,7 +226,11 @@ static void dhcpv6_info_request(Slirp *slirp, struct sockaddr_in6 *srcsas,
     }
 
     sa6.sin6_addr = slirp->vhost_addr6;
+#ifdef VBOX /* udp6_output() takes the port in network byte order */
+    sa6.sin6_port = htons(DHCPV6_SERVER_PORT);
+#else
     sa6.sin6_port = DHCPV6_SERVER_PORT;
+#endif
     da6.sin6_addr = srcsas->sin6_addr;
     da6.sin6_port = srcsas->sin6_port;
     m->m_data += sizeof(struct ip6) + sizeof(struct udphdr);

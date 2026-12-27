@@ -437,6 +437,8 @@ static void tstDhcpv6DnsServers(void)
         PCRTNETUDP     pReplyUdp = (PCRTNETUDP)&Output.abFrame[sizeof(RTNETETHERHDR) + sizeof(RTNETIPV6)];
         uint8_t const *pbReply   = &Output.abFrame[cbHdrs];
         size_t const   cbReply   = Output.cbFrame - cbHdrs;
+        RTTESTI_CHECK_MSG(pReplyUdp->uh_sport == RT_H2N_U16_C(547),
+                          ("The DHCPv6 reply comes from port %u", RT_N2H_U16(pReplyUdp->uh_sport)));
         RTTESTI_CHECK(pReplyUdp->uh_dport == RT_H2N_U16_C(546));
         RTTESTI_CHECK(RT_N2H_U16(pReplyUdp->uh_ulen) == cbReply + sizeof(RTNETUDP));
         RTTESTI_CHECK(pbReply[0] == 7 /* reply */);
