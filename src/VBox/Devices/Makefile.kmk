@@ -643,7 +643,7 @@ if !defined(VBOX_ONLY_EXTPACKS) && "$(intersects $(KBUILD_TARGET_ARCH),$(VBOX_SU
  VBoxDD_LIBS    += $(PATH_STAGE_LIB)/VBox-libslirp$(VBOX_SUFF_LIB)
  VBoxDD_LIBS.darwin += resolv
  Network/DrvNAT.cpp_INCS = \
- 	$(PATH_ROOT)/src/libs/libslirp-4.9.5/include
+ 	$(PATH_ROOT)/src/libs/libslirp-4.9.9/include
 
  ifdef VBOX_WITH_VMNET
   VBoxDD_DEFS.darwin    += VBOX_WITH_VMNET
