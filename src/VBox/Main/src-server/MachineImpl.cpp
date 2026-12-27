@@ -8195,6 +8195,33 @@ void Machine::uninitDataAndChildObjects()
                      || getObjectState().getState() == ObjectState::InUninit
                      || getObjectState().getState() == ObjectState::Limited);
 
+    /* Clients can still hold references to the storage and USB controllers,
+     * which use a raw pointer to this object. Uninitialize them while mPlatform
+     * is still valid, as calls in progress can use it. */
+    if (!mStorageControllers.isNull())
+    {
+        for (StorageControllerList::const_iterator
+             it = mStorageControllers->begin();
+             it != mStorageControllers->end();
+             ++it)
+            (*it)->uninit();
+    }
+
+    if (!mUSBControllers.isNull())
+    {
+        for (USBControllerList::const_iterator
+             it = mUSBControllers->begin();
+             it != mUSBControllers->end();
+             ++it)
+            (*it)->uninit();
+    }
+
+    /* Calls in progress on the NVRAM store use the platform and the firmware
+     * settings, so it goes before them. The firmware settings use mNvramStore
+     * as well, so the reference is only dropped below. */
+    if (mNvramStore)
+        mNvramStore->uninit();
+
     /* tell all our other child objects we've been uninitialized */
     if (mClipboard)
     {
@@ -8289,11 +8316,9 @@ void Machine::uninitDataAndChildObjects()
         unconst(mTrustedPlatformModule).setNull();
     }
 
+    /* already uninitialized above */
     if (mNvramStore)
-    {
-        mNvramStore->uninit();
         unconst(mNvramStore).setNull();
-    }
 
     /* Deassociate media (only when a real Machine or a SnapshotMachine
      * instance is uninitialized; SessionMachine instances refer to real
@@ -12894,6 +12919,19 @@ void SessionMachine::uninit(Uninit::Reason aReason)
     }
 
     /*
+     *  Uninitialize the child objects without holding the locks. This waits for
+     *  calls in progress on them, which can be waiting for one of these locks.
+     *  The session state keeps other clients from opening or sharing the
+     *  session meanwhile. It can still be Locked here if the client has died.
+     */
+    mData->mSession.mState = SessionState_Unlocking;
+    aMachineLock.release();
+    aVBoxLock.release();
+    uninitDataAndChildObjects();
+    aVBoxLock.acquire();
+    aMachineLock.acquire();
+
+    /*
      *  An expected uninitialization can come only from #i_checkForDeath().
      *  Otherwise it means that something's gone really wrong (for example,
      *  the Session implementation has released the VirtualBox reference
@@ -12961,8 +12999,6 @@ void SessionMachine::uninit(Uninit::Reason aReason)
 
     /* fire an event */
     mParent->i_onSessionStateChanged(mData->mUuid, SessionState_Unlocked);
-
-    uninitDataAndChildObjects();
 
     /* free the essential data structure last */
     mData.free();
