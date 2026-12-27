@@ -48,6 +48,8 @@
 #include <iprt/getopt.h>
 #include <iprt/ctype.h>
 
+#include <map>
+
 #include "VBoxManage.h"
 #include "VBoxManageUtils.h"
 
@@ -275,13 +277,13 @@ HRESULT showSnapshots(ComPtr<ISnapshot> &rootSnapshot,
     if (details == VMINFO_MACHINEREADABLE)
     {
         /* print with hierarchical numbering */
-        RTPrintf("SnapshotName%s=\"%ls\"\n", prefix.c_str(), name.raw());
+        outputMachineReadableStringWithFmtName(&name, false, "SnapshotName%s", prefix.c_str());
         RTPrintf("SnapshotUUID%s=\"%s\"\n", prefix.c_str(), Utf8Str(uuid).c_str());
         if (!description.isEmpty())
-            RTPrintf("SnapshotDescription%s=\"%ls\"\n", prefix.c_str(), description.raw());
+            outputMachineReadableStringWithFmtName(&description, false, "SnapshotDescription%s", prefix.c_str());
         if (fCurrent)
         {
-            RTPrintf("CurrentSnapshotName=\"%ls\"\n", name.raw());
+            outputMachineReadableString("CurrentSnapshotName", &name);
             RTPrintf("CurrentSnapshotUUID=\"%s\"\n", Utf8Str(uuid).c_str());
             RTPrintf("CurrentSnapshotNode=\"SnapshotName%s\"\n", prefix.c_str());
         }
@@ -1488,7 +1490,7 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
         Bstr stateFile;
         machine->COMGETTER(StateFilePath)(stateFile.asOutParam());
         if (!stateFile.isEmpty())
-            RTPrintf("VMStateFile=\"%ls\"\n", stateFile.raw());
+            outputMachineReadableString("VMStateFile", &stateFile);
     }
     else
         RTPrintf(Info::tr("%-28s %s (since %s)\n"), Info::tr("State:"), pszState, pszTime);
@@ -1683,6 +1685,7 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
                 Utf8Str strAttachment;
                 Utf8Str strNatSettings;
                 Utf8Str strNatForwardings;
+                std::map<size_t, Utf8Str> mapNatForwardings; /* machine readable, by rule number */
                 NetworkAttachmentType_T attachment;
                 nic->COMGETTER(AttachmentType)(&attachment);
                 switch (attachment)
@@ -1753,11 +1756,9 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
                                     break;
                             }
                             if (details == VMINFO_MACHINEREADABLE)
-                                /** @todo r=bird: This probably isn't good enough wrt escaping. */
-                                strNatForwardings.appendPrintf("Forwarding(%d)=\"%s,%s,%s,%s,%s,%s\"\n",
-                                                               i, strName.c_str(), strProto.c_str(),
-                                                               strHostIP.c_str(), strHostPort.c_str(),
-                                                               strGuestIP.c_str(), strGuestPort.c_str());
+                                mapNatForwardings[i].printf("%s,%s,%s,%s,%s,%s", strName.c_str(), strProto.c_str(),
+                                                            strHostIP.c_str(), strHostPort.c_str(),
+                                                            strGuestIP.c_str(), strGuestPort.c_str());
                             else
                                 strNatForwardings.appendPrintf(Info::tr("NIC %d Rule(%d):   name = %s, protocol = %s, host ip = %s, host port = %s, guest ip = %s, guest port = %s\n"),
                                                                currentNIC + 1, i, strName.c_str(),
@@ -1781,7 +1782,9 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
 /** @todo r=klaus dnsproxy etc needs to be dumped, too */
                         if (details == VMINFO_MACHINEREADABLE)
                         {
-                            RTPrintf("natnet%d=\"%ls\"\n", currentNIC + 1, strNetwork.length() ? strNetwork.raw(): Bstr("nat").raw());
+                            if (strNetwork.isEmpty())
+                                strNetwork = "nat";
+                            outputMachineReadableStringWithFmtName(&strNetwork, false, "natnet%u", currentNIC + 1);
                             strAttachment = "nat";
                             strNatSettings.printf("mtu=\"%d\"\nsockSnd=\"%d\"\nsockRcv=\"%d\"\ntcpWndSnd=\"%d\"\ntcpWndRcv=\"%d\"\n"
                                                   "localhostReachable=\"%d\"\nforwardBroadcast=\"%d\"\nenableTFTP=\"%d\"\n",
@@ -1806,7 +1809,7 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
                         nic->COMGETTER(BridgedInterface)(strBridgeAdp.asOutParam());
                         if (details == VMINFO_MACHINEREADABLE)
                         {
-                            RTPrintf("bridgeadapter%d=\"%ls\"\n", currentNIC + 1, strBridgeAdp.raw());
+                            outputMachineReadableStringWithFmtName(&strBridgeAdp, false, "bridgeadapter%u", currentNIC + 1);
                             strAttachment = "bridged";
                         }
                         else
@@ -1820,7 +1823,7 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
                         nic->COMGETTER(InternalNetwork)(strNetwork.asOutParam());
                         if (details == VMINFO_MACHINEREADABLE)
                         {
-                            RTPrintf("intnet%d=\"%ls\"\n", currentNIC + 1, strNetwork.raw());
+                            outputMachineReadableStringWithFmtName(&strNetwork, false, "intnet%u", currentNIC + 1);
                             strAttachment = "intnet";
                         }
                         else
@@ -1834,7 +1837,7 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
                         nic->COMGETTER(HostOnlyInterface)(strHostonlyAdp.asOutParam());
                         if (details == VMINFO_MACHINEREADABLE)
                         {
-                            RTPrintf("hostonlyadapter%d=\"%ls\"\n", currentNIC + 1, strHostonlyAdp.raw());
+                            outputMachineReadableStringWithFmtName(&strHostonlyAdp, false, "hostonlyadapter%u", currentNIC + 1);
                             strAttachment = "hostonly";
                         }
                         else
@@ -1848,7 +1851,7 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
                         nic->COMGETTER(GenericDriver)(strGenericDriver.asOutParam());
                         if (details == VMINFO_MACHINEREADABLE)
                         {
-                            RTPrintf("generic%d=\"%ls\"\n", currentNIC + 1, strGenericDriver.raw());
+                            outputMachineReadableStringWithFmtName(&strGenericDriver, false, "generic%u", currentNIC + 1);
                             strAttachment = "Generic";
                         }
                         else
@@ -1878,7 +1881,7 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
                         nic->COMGETTER(NATNetwork)(strNetwork.asOutParam());
                         if (details == VMINFO_MACHINEREADABLE)
                         {
-                            RTPrintf("nat-network%d=\"%ls\"\n", currentNIC + 1, strNetwork.raw());
+                            outputMachineReadableStringWithFmtName(&strNetwork, false, "nat-network%u", currentNIC + 1);
                             strAttachment = "natnetwork";
                         }
                         else
@@ -1893,7 +1896,7 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
                         nic->COMGETTER(HostOnlyNetwork)(strNetwork.asOutParam());
                         if (details == VMINFO_MACHINEREADABLE)
                         {
-                            RTPrintf("hostonly-network%d=\"%ls\"\n", currentNIC + 1, strNetwork.raw());
+                            outputMachineReadableStringWithFmtName(&strNetwork, false, "hostonly-network%u", currentNIC + 1);
                             strAttachment = "hostonlynetwork";
                         }
                         else
@@ -1909,7 +1912,7 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
                         nic->COMGETTER(CloudNetwork)(strNetwork.asOutParam());
                         if (details == VMINFO_MACHINEREADABLE)
                         {
-                            RTPrintf("cloud-network%d=\"%ls\"\n", currentNIC + 1, strNetwork.raw());
+                            outputMachineReadableStringWithFmtName(&strNetwork, false, "cloud-network%u", currentNIC + 1);
                             strAttachment = "cloudnetwork";
                         }
                         else
@@ -2018,9 +2021,12 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
                              pszPromiscuousGuestPolicy,
                              strBwGroup.isEmpty() ? Bstr(Info::tr("none")).raw() : strBwGroup.raw());
                 if (strNatSettings.length())
-                    RTPrintf(strNatSettings.c_str());
+                    RTPrintf("%s", strNatSettings.c_str());
                 if (strNatForwardings.length())
-                    RTPrintf(strNatForwardings.c_str());
+                    RTPrintf("%s", strNatForwardings.c_str());
+                for (std::map<size_t, Utf8Str>::const_iterator it = mapNatForwardings.begin();
+                     it != mapNatForwardings.end(); ++it)
+                    outputMachineReadableStringWithFmtName(it->second.c_str(), false, "Forwarding(%zu)", it->first);
             }
         }
     }
@@ -2142,32 +2148,33 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
                         break;
                     case PortMode_RawFile:
                         if (details == VMINFO_MACHINEREADABLE)
-                            RTPrintf("uartmode%d=\"file,%ls\"\n", currentUART + 1,
-                                     path.raw());
+                            outputMachineReadableStringWithFmtName(Utf8StrFmt("file,%ls", path.raw()).c_str(),
+                                                                   false, "uartmode%u", currentUART + 1);
                         else
                             RTPrintf(Info::tr(", attached to raw file '%ls'\n"),
                                      path.raw());
                         break;
                     case PortMode_TCP:
                         if (details == VMINFO_MACHINEREADABLE)
-                            RTPrintf("uartmode%d=\"%s,%ls\"\n", currentUART + 1,
-                                     fServer ? "tcpserver" : "tcpclient", path.raw());
+                            outputMachineReadableStringWithFmtName(Utf8StrFmt("%s,%ls", fServer ? "tcpserver" : "tcpclient",
+                                                                              path.raw()).c_str(),
+                                                                   false, "uartmode%u", currentUART + 1);
                         else
                             RTPrintf(Info::tr(", attached to tcp (%s) '%ls'"),
                                      fServer ? Info::tr("server") : Info::tr("client"), path.raw());
                         break;
                     case PortMode_HostPipe:
                         if (details == VMINFO_MACHINEREADABLE)
-                            RTPrintf("uartmode%d=\"%s,%ls\"\n", currentUART + 1,
-                                     fServer ? "server" : "client", path.raw());
+                            outputMachineReadableStringWithFmtName(Utf8StrFmt("%s,%ls", fServer ? "server" : "client",
+                                                                              path.raw()).c_str(),
+                                                                   false, "uartmode%u", currentUART + 1);
                         else
                             RTPrintf(Info::tr(", attached to pipe (%s) '%ls'"),
                                      fServer ? Info::tr("server") : Info::tr("client"), path.raw());
                         break;
                     case PortMode_HostDevice:
                         if (details == VMINFO_MACHINEREADABLE)
-                            RTPrintf("uartmode%d=\"%ls\"\n", currentUART + 1,
-                                     path.raw());
+                            outputMachineReadableStringWithFmtName(&path, false, "uartmode%u", currentUART + 1);
                         else
                             RTPrintf(Info::tr(", attached to device '%ls'"), path.raw());
                         break;
@@ -2232,7 +2239,7 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
                 else
                     RTPrintf(Info::tr("%-28s I/O base: %#06x, IRQ: %d"), szNm, ulIOBase, ulIRQ);
                 if (details == VMINFO_MACHINEREADABLE)
-                    RTPrintf("lptmode%d=\"%ls\"\n", currentLPT + 1, path.raw());
+                    outputMachineReadableStringWithFmtName(&path, false, "lptmode%u", currentLPT + 1);
                 else
                     RTPrintf(Info::tr(", attached to device '%ls'\n"), path.raw());
             }
@@ -2593,14 +2600,14 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
             {
                 RTPrintf("vrde=\"on\"\n");
                 RTPrintf("vrdeport=%d\n", currentPort);
-                RTPrintf("vrdeports=\"%ls\"\n", ports.raw());
-                RTPrintf("vrdeaddress=\"%ls\"\n", address.raw());
+                outputMachineReadableString("vrdeports", &ports);
+                outputMachineReadableString("vrdeaddress", &address);
                 RTPrintf("vrdeauthtype=\"%s\"\n", strAuthType);
                 RTPrintf("vrdemulticon=\"%s\"\n", fMultiCon ? "on" : "off");
                 RTPrintf("vrdereusecon=\"%s\"\n", fReuseCon ? "on" : "off");
                 RTPrintf("vrdevideochannel=\"%s\"\n", fVideoChannel ? "on" : "off");
                 if (fVideoChannel)
-                    RTPrintf("vrdevideochannelquality=\"%ls\"\n", videoChannelQuality.raw());
+                    outputMachineReadableString("vrdevideochannelquality", &videoChannelQuality);
             }
             else
             {
@@ -2629,7 +2636,7 @@ HRESULT showVMInfo(ComPtr<IVirtualBox> pVirtualBox,
                         if (value.isEmpty())
                             RTPrintf("vrdeproperty[%ls]=<not set>\n", aProperties[i]);
                         else
-                            RTPrintf("vrdeproperty[%ls]=\"%ls\"\n", aProperties[i], value.raw());
+                            outputMachineReadableStringWithFmtName(&value, false, "vrdeproperty[%ls]", aProperties[i]);
                     }
                     else
                     {

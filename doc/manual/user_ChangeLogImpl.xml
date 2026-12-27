@@ -112,6 +112,13 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>VBoxManage: Fixed missing escaping of quotes and backslashes in
+          several values of 'showvminfo --machinereadable' and 'snapshot list
+          --machinereadable', and wrong output for port forwarding rules with a
+          percent sign in the name</para>
+      </listitem>
+
+      <listitem>
         <para>Shared Clipboard: Fixed plain-text copy and paste on macOS hosts and improved
           VBoxManage clipboard listen event and payload output, including compact logfmt-style
           human records and a startup warning when Shared Clipboard is disabled</para>
