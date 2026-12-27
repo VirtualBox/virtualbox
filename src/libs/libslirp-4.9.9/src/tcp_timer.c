@@ -252,7 +252,29 @@ static struct tcpcb *tcp_timers(register struct tcpcb *tp, int timer)
         if (tp->t_state < TCPS_ESTABLISHED)
             goto dropit;
 
-        if (slirp_do_keepalive && tp->t_state <= TCPS_CLOSE_WAIT) {
+        /*
+         * Probe connections left in CLOSE_WAIT even when keepalives are
+         * disabled: the guest may have closed its side and forgotten the
+         * connection, in which case it answers with an RST and we can
+         * release the host socket. Do not probe while so_rcv still holds
+         * data from the guest that the host peer has not accepted yet,
+         * its RST would make us drop that data.
+         */
+        if (tp->t_state == TCPS_CLOSE_WAIT && tp->t_socket->so_rcv.sb_cc) {
+            tp->t_timer[TCPT_KEEP] = TCPTV_KEEPINTVL;
+            break;
+        }
+
+        /*
+         * If slirp_do_keepalive is enabled, we probe for keep alive even before termination.
+         *
+         * Otherwise, if exactly one side has sent a FIN, always probe for keep
+         * alive, otherwise if the other side does not probe itself and just
+         * also forgets the connection, we would stay connected forever.
+         */
+        if ((tp->t_state <= TCPS_ESTABLISHED && slirp_do_keepalive)
+         || tp->t_state == TCPS_CLOSE_WAIT
+         || tp->t_state == TCPS_FIN_WAIT_1) {
             if (tp->t_idle >= TCPTV_KEEP_IDLE + TCP_MAXIDLE)
                 goto dropit;
             /*
