@@ -3226,6 +3226,9 @@ int Console::i_configNetwork(const char *pszDevice,
                     InsertConfigString(pLunL0, "Driver", "CloudTunnel");
                     InsertConfigNode(pLunL0, "Config", &pCfg);
                     InsertConfigPassword(pCfg, "SshKey", mGateway.mPrivateSshKey);
+                    /** @todo Pass the SSH host key of the gateway instance as "HostKey" once
+                     *        ICloudNetworkGatewayInfo provides it, so that DrvCloudTunnel can
+                     *        verify that it is talking to the instance we launched. */
                     InsertConfigString(pCfg, "PrimaryIP", mGateway.mCloudPublicIp);
                     InsertConfigString(pCfg, "SecondaryIP", mGateway.mCloudSecondaryPublicIp);
                     InsertConfigBytes(pCfg, "TargetMAC", &mGateway.mLocalMacAddress, sizeof(mGateway.mLocalMacAddress));

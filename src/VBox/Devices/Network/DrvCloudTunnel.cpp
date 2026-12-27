@@ -86,6 +86,10 @@ typedef struct DRVCLOUDTUNNEL
     PPDMDRVINS              pDrvIns;
     /** Cloud instance private key. */
     ssh_key                 SshKey;
+    /** Expected SSH host key of the cloud instance, NULL if not configured. */
+    ssh_key                 SshHostKey;
+    /** Host key algorithms matching SshHostKey, NULL if not configured. */
+    char                    *pszSshHostKeyAlgorithms;
     /** Cloud instance user. */
     char                    *pszUser;
     /** Cloud instance primary IP address. */
@@ -1164,6 +1168,42 @@ static int destroyTunnel(PDRVCLOUDTUNNEL pThis)
 }
 
 
+/**
+ * Checks the host key presented by the cloud instance against the configured
+ * one (HostKey), before we authenticate and start sending commands and guest
+ * traffic over the session.
+ *
+ * @returns VBox status code, error set on the VM if the keys do not match.
+ * @param   pThis       The cloud tunnel driver instance data.
+ * @param   fPrimary    Whether this is the session to the primary interface.
+ */
+static int drvCloudTunnelVerifyHostKey(PDRVCLOUDTUNNEL pThis, bool fPrimary)
+{
+    const char *pcszIP = fPrimary ? pThis->pszPrimaryIP : pThis->pszSecondaryIP;
+    if (!pThis->SshHostKey)
+    {
+        /** @todo Main does not know the host key of the gateway instance yet
+         *        (ICloudNetworkGatewayInfo does not provide it), so it cannot
+         *        pass HostKey.  Once it does, refuse to connect without it. */
+        LogRel(("%s: WARNING! Not verifying the SSH host key of %s, no HostKey configured\n", pThis->pszInstance, pcszIP));
+        return VINF_SUCCESS;
+    }
+
+    ssh_key ServerKey = NULL;
+    int rcSsh = ssh_get_server_publickey(pThis->pSshSession, &ServerKey);
+    bool const fMatch = rcSsh == SSH_OK
+                     && ssh_key_cmp(ServerKey, pThis->SshHostKey, SSH_KEY_CMP_PUBLIC) == 0;
+    ssh_key_free(ServerKey);
+    if (fMatch)
+        return VINF_SUCCESS;
+
+    LogRel(("%s: The SSH host key of %s does not match HostKey (rcSsh=%d)\n", pThis->pszInstance, pcszIP, rcSsh));
+    return PDMDrvHlpVMSetError(pThis->pDrvIns, VERR_PDM_HIF_OPEN_FAILED, RT_SRC_POS,
+                               N_("CloudTunnel: The SSH host key of the %s interface does not match the expected key"),
+                               fPrimary ? "primary" : "secondary");
+}
+
+
 static int drvCloudTunnelNewSession(PDRVCLOUDTUNNEL pThis, bool fPrimary)
 {
     pThis->pSshSession = ssh_new();
@@ -1183,6 +1223,12 @@ static int drvCloudTunnelNewSession(PDRVCLOUDTUNNEL pThis, bool fPrimary)
     if (ssh_options_set(pThis->pSshSession, SSH_OPTIONS_TIMEOUT, &pThis->ulTimeoutInSecounds) < 0)
         return PDMDrvHlpVMSetError(pThis->pDrvIns, VERR_PDM_HIF_OPEN_FAILED, RT_SRC_POS,
                                    N_("Failed to set SSH_OPTIONS_TIMEOUT"));
+
+    /* Make the server present the kind of host key we expect. */
+    if (   pThis->pszSshHostKeyAlgorithms
+        && ssh_options_set(pThis->pSshSession, SSH_OPTIONS_HOSTKEYS, pThis->pszSshHostKeyAlgorithms) < 0)
+        return PDMDrvHlpVMSetError(pThis->pDrvIns, VERR_PDM_HIF_OPEN_FAILED, RT_SRC_POS,
+                                   N_("Failed to set SSH_OPTIONS_HOSTKEYS"));
 
     const char *pcszProxyType = fPrimary ? pThis->pszPrimaryProxyType : pThis->pszSecondaryProxyType;
     if (pcszProxyType)
@@ -1221,6 +1267,10 @@ static int drvCloudTunnelNewSession(PDRVCLOUDTUNNEL pThis, bool fPrimary)
     if (rc != SSH_OK)
         return PDMDrvHlpVMSetError(pThis->pDrvIns, VERR_PDM_HIF_OPEN_FAILED, RT_SRC_POS,
                                    N_("CloudTunnel: Failed to connect to %s interface"), fPrimary ? "primary" : "secondary");
+
+    rc = drvCloudTunnelVerifyHostKey(pThis, fPrimary);
+    if (RT_FAILURE(rc))
+        return rc;
 
     rc = ssh_userauth_publickey(pThis->pSshSession, NULL, pThis->SshKey);
     if (rc != SSH_AUTH_SUCCESS)
@@ -1299,6 +1349,50 @@ static DECL_NOTHROW(void) drvCloudTunnelSshLogCallback(int priority, const char 
 
 /* -=-=-=-=- PDMDRVREG -=-=-=-=- */
 
+/**
+ * Parses the expected host key of the cloud instance (HostKey).
+ *
+ * @returns VBox status code.
+ * @param   pThis       The cloud tunnel driver instance data.
+ * @param   pszHostKey  The key as in a known_hosts line without the host
+ *                      names: "<type> <base64>", optionally followed by a
+ *                      comment.  Modified.
+ */
+static int drvCloudTunnelParseHostKey(PDRVCLOUDTUNNEL pThis, char *pszHostKey)
+{
+    char *pszType = RTStrStrip(pszHostKey);
+    char *pszBase64 = pszType;
+    while (*pszBase64 && !RT_C_IS_SPACE(*pszBase64))
+        pszBase64++;
+    if (!*pszBase64)
+        return VERR_INVALID_PARAMETER;
+    *pszBase64++ = '\0';
+    pszBase64 = RTStrStripL(pszBase64);
+    char *pszComment = pszBase64;
+    while (*pszComment && !RT_C_IS_SPACE(*pszComment))
+        pszComment++;
+    *pszComment = '\0';
+
+    /* Plain host keys only, and the algorithms the server has to use to present them. */
+    enum ssh_keytypes_e const enmType = ssh_key_type_from_name(pszType);
+    const char *pszAlgorithms;
+    switch (enmType)
+    {
+        case SSH_KEYTYPE_RSA:           pszAlgorithms = "rsa-sha2-512,rsa-sha2-256"; break;
+        case SSH_KEYTYPE_ECDSA_P256:    pszAlgorithms = "ecdsa-sha2-nistp256"; break;
+        case SSH_KEYTYPE_ECDSA_P384:    pszAlgorithms = "ecdsa-sha2-nistp384"; break;
+        case SSH_KEYTYPE_ECDSA_P521:    pszAlgorithms = "ecdsa-sha2-nistp521"; break;
+        case SSH_KEYTYPE_ED25519:       pszAlgorithms = "ssh-ed25519"; break;
+        default:
+            return VERR_NOT_SUPPORTED;
+    }
+
+    if (ssh_pki_import_pubkey_base64(pszBase64, enmType, &pThis->SshHostKey) != SSH_OK)
+        return VERR_INVALID_BASE64_ENCODING;
+    pThis->pszSshHostKeyAlgorithms = RTStrDup(pszAlgorithms);
+    return pThis->pszSshHostKeyAlgorithms ? VINF_SUCCESS : VERR_NO_STR_MEMORY;
+}
+
 DECLINLINE(void) drvCloudTunnelStrFree(char **ppszString)
 {
     if (*ppszString)
@@ -1365,6 +1459,9 @@ static DECLCALLBACK(void) drvCloudTunnelDestruct(PPDMDRVINS pDrvIns)
     drvCloudTunnelStrFree(&pThis->pszCommandBuffer);
 
     ssh_key_free(pThis->SshKey);
+    ssh_key_free(pThis->SshHostKey);
+    pThis->SshHostKey = NULL;
+    drvCloudTunnelStrFree(&pThis->pszSshHostKeyAlgorithms);
 
     ssh_finalize();
     //OPENSSL_cleanup();
@@ -1420,6 +1517,8 @@ static DECLCALLBACK(int) drvCloudTunnelConstruct(PPDMDRVINS pDrvIns, PCFGMNODE p
     pThis->pszSecondaryIP               = NULL;
     pThis->pszUser                      = NULL;
     pThis->SshKey                       = 0;
+    pThis->SshHostKey                   = NULL;
+    pThis->pszSshHostKeyAlgorithms      = NULL;
 
     /* IBase */
     pDrvIns->IBase.pfnQueryInterface            = drvCloudTunnelQueryInterface;
@@ -1464,6 +1563,7 @@ static DECLCALLBACK(int) drvCloudTunnelConstruct(PPDMDRVINS pDrvIns, PCFGMNODE p
      * Validate the config.
      */
     PDMDRV_VALIDATE_CONFIG_RETURN(pDrvIns,  "SshKey"
+                                            "|HostKey"
                                             "|PrimaryIP"
                                             "|SecondaryIP"
                                             "|TargetMAC"
@@ -1549,6 +1649,19 @@ static DECLCALLBACK(int) drvCloudTunnelConstruct(PPDMDRVINS pDrvIns, PCFGMNODE p
     if (rc != SSH_OK)
         return PDMDRV_SET_ERROR(pDrvIns, VERR_INVALID_BASE64_ENCODING,
                                 N_("DrvCloudTunnel: Configuration error: Converting \"SshKey\" from base64 failed"));
+
+    /* HostKey is optional for now, see drvCloudTunnelVerifyHostKey(). */
+    rc = pHlp->pfnCFGMQueryString(pCfg, "HostKey", szVal, sizeof(szVal));
+    if (RT_SUCCESS(rc))
+    {
+        rc = drvCloudTunnelParseHostKey(pThis, szVal);
+        if (RT_FAILURE(rc))
+            return PDMDRV_SET_ERROR(pDrvIns, rc,
+                                    N_("DrvCloudTunnel: Configuration error: \"HostKey\" is not a valid SSH public key"));
+    }
+    else if (rc != VERR_CFGM_VALUE_NOT_FOUND)
+        return PDMDRV_SET_ERROR(pDrvIns, rc,
+                                N_("DrvCloudTunnel: Configuration error: Querying \"HostKey\" as string failed"));
 
     /* PrimaryProxyType is optional */
     rc = pHlp->pfnCFGMQueryStringAllocDef(pCfg, "PrimaryProxyType", &pThis->pszPrimaryProxyType, NULL);
