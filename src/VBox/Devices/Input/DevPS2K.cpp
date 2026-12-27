@@ -1112,6 +1112,11 @@ static DECLCALLBACK(void) ps2kR3DelayTimer(PPDMDEVINS pDevIns, TMTIMERHANDLE hTi
     LogFlowFunc(("Delay timer: cmd %02X\n", pThis->u8CurrCmd));
 
     AssertMsg(pThis->u8CurrCmd == KCMD_RESET, ("u8CurrCmd=%02x\n", pThis->u8CurrCmd));
+    /* A keyboard does not scan while the BAT is running. Drop any keystrokes that
+     * arrived in the meantime, or they would directly follow the BAT result and be
+     * mistaken for the response to the next command.
+     */
+    PS2Q_CLEAR(&pThis->keyQ);
     PS2Q_INSERT(&pThis->cmdQ, KRSP_BAT_OK);
     pThis->fScanning = true;    /* BAT completion enables scanning! */
     pThis->u8CurrCmd = 0;
